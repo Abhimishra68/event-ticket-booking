@@ -1,4 +1,4 @@
-import { ConflictError, ValidationError } from '../../src/errors/app-error';
+import { ConflictError, NotFoundError, ValidationError } from '../../src/errors/app-error';
 import { EventService } from '../../src/services/event.service';
 import { InMemoryEventRepository } from '../fakes/in-memory-event.repository';
 
@@ -153,6 +153,165 @@ describe('EventService', () => {
 
       await expect(reusePromise).rejects.toThrow(ConflictError);
       await expect(reusePromise).rejects.toMatchObject({ statusCode: 409 });
+    });
+  });
+
+  describe('updateEvent', () => {
+    it('updates event metadata while keeping its own normalized code and preserves seatsAvailable', async () => {
+      const { eventService } = createEventService();
+      const created = await eventService.createEvent({
+        code: 'EVT-UPD-1',
+        name: 'Initial Name',
+        venue: 'Old Venue',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 120,
+      });
+
+      const updated = await eventService.updateEvent(created.id, {
+        code: '  evt-upd-1 ',
+        name: 'Updated Name',
+        venue: 'New Arena',
+        category: 'theatre',
+        startsAt: '2027-07-20T19:00:00.000Z',
+        ticketPricePaise: 75000,
+      });
+
+      expect(updated.id).toBe(created.id);
+      expect(updated.code).toBe('EVT-UPD-1');
+      expect(updated.name).toBe('Updated Name');
+      expect(updated.venue).toBe('New Arena');
+      expect(updated.category).toBe('THEATRE');
+      expect(updated.startsAt).toEqual(new Date('2027-07-20T19:00:00.000Z'));
+      expect(updated.ticketPricePaise).toBe(75000);
+      expect(updated.seatsAvailable).toBe(120);
+    });
+
+    it('allows admin to update metadata of a past event (ADR-004)', async () => {
+      const { eventService } = createEventService();
+      const pastEvent = await eventService.createEvent({
+        code: 'PAST-EVT-1',
+        name: 'Past Event',
+        venue: 'Old Hall',
+        category: 'CONFERENCE',
+        startsAt: '2020-01-10T10:00:00.000Z',
+        ticketPricePaise: 10000,
+        seatsAvailable: 15,
+      });
+
+      const updated = await eventService.updateEvent(pastEvent.id, {
+        code: 'PAST-EVT-1',
+        name: 'Past Event Corrected',
+        venue: 'Updated Hall',
+        category: 'CONFERENCE',
+        startsAt: '2020-01-10T10:00:00.000Z',
+        ticketPricePaise: 12000,
+      });
+
+      expect(updated.name).toBe('Past Event Corrected');
+      expect(updated.venue).toBe('Updated Hall');
+    });
+
+    it('throws ConflictError (409) when updating code to collide with another event', async () => {
+      const { eventService } = createEventService();
+      await eventService.createEvent({
+        code: 'EVT-A',
+        name: 'Event A',
+        venue: 'Venue A',
+        category: 'SPORTS',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 30000,
+        seatsAvailable: 50,
+      });
+      const eventB = await eventService.createEvent({
+        code: 'EVT-B',
+        name: 'Event B',
+        venue: 'Venue B',
+        category: 'SPORTS',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+        seatsAvailable: 60,
+      });
+
+      const promise = eventService.updateEvent(eventB.id, {
+        code: ' evt-a ',
+        name: 'Event B',
+        venue: 'Venue B',
+        category: 'SPORTS',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+      });
+
+      await expect(promise).rejects.toThrow(ConflictError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    it('throws ValidationError (400) if payload attempts to change seatsAvailable (ADR-003)', async () => {
+      const { eventService } = createEventService();
+      const created = await eventService.createEvent({
+        code: 'EVT-SEATS',
+        name: 'Seats Immutable',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 100,
+      });
+
+      const payloadWithSeats = {
+        code: 'EVT-SEATS',
+        name: 'Seats Immutable',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 999,
+      };
+
+      const promise = eventService.updateEvent(created.id, payloadWithSeats);
+
+      await expect(promise).rejects.toThrow(ValidationError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it('throws NotFoundError (404) when updating a non-existent or soft-deleted event', async () => {
+      const { eventService, eventRepository } = createEventService();
+      const missingId = '11111111-1111-4111-8111-111111111111';
+
+      const missingPromise = eventService.updateEvent(missingId, {
+        code: 'NONE',
+        name: 'None',
+        venue: 'Nowhere',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 1000,
+      });
+
+      await expect(missingPromise).rejects.toThrow(NotFoundError);
+      await expect(missingPromise).rejects.toMatchObject({ statusCode: 404 });
+
+      const created = await eventService.createEvent({
+        code: 'EVT-DEL-UPD',
+        name: 'Soon Deleted',
+        venue: 'Hall',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 25000,
+        seatsAvailable: 30,
+      });
+      await eventRepository.softDeleteWithBookings(created.id, new Date());
+
+      const deletedPromise = eventService.updateEvent(created.id, {
+        code: 'EVT-DEL-UPD',
+        name: 'Still Editing',
+        venue: 'Hall',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 25000,
+      });
+
+      await expect(deletedPromise).rejects.toThrow(NotFoundError);
     });
   });
 });
