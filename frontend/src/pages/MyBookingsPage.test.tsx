@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -235,5 +235,50 @@ describe('MyBookingsPage', () => {
       'href',
       '#main-content',
     );
+  });
+
+  it('prevents duplicate cancelBooking calls on synchronous double click and traps focus inside dialog', async () => {
+    const user = userEvent.setup();
+
+    let resolveCancel!: () => void;
+    vi.mocked(apiClient.listMyBookings).mockResolvedValue([BOOKINGS_FIXTURES[0]!]);
+    vi.mocked(apiClient.cancelBooking).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCancel = () =>
+            resolve({
+              id: BOOKINGS_FIXTURES[0]!.id,
+              userId: BOOKINGS_FIXTURES[0]!.userId,
+              eventId: BOOKINGS_FIXTURES[0]!.eventId,
+              tickets: BOOKINGS_FIXTURES[0]!.tickets,
+              unitPricePaise: BOOKINGS_FIXTURES[0]!.unitPricePaise,
+              totalPricePaise: BOOKINGS_FIXTURES[0]!.totalPricePaise,
+              bookedAt: BOOKINGS_FIXTURES[0]!.bookedAt,
+              status: 'CANCELLED',
+              cancelledAt: '2026-06-06T00:00:00.000Z',
+            });
+        }),
+    );
+
+    renderBookingsPage();
+
+    const cancelBtn = await screen.findByRole('button', { name: /cancel booking/i });
+    await user.click(cancelBtn);
+
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    const confirmBtn = screen.getByRole('button', { name: /confirm cancellation/i });
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+
+    expect(apiClient.cancelBooking).toHaveBeenCalledTimes(1);
+
+    resolveCancel();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 });

@@ -222,4 +222,42 @@ describe('AuthService', () => {
       );
     });
   });
+
+  describe('input length boundaries', () => {
+    it('enforces exact password length boundaries (7 reject, 8 accept, 128 accept, 129 reject) and name boundaries (1..120)', async () => {
+      const { authService } = createAuthService();
+
+      await expect(
+        authService.register({ name: 'B', email: 'short@example.com', password: 'A1bcdef' }),
+      ).rejects.toThrow(ValidationError);
+
+      await expect(
+        authService.register({ name: 'B', email: 'exact8@example.com', password: 'A1bcdefg' }),
+      ).resolves.toMatchObject({ role: 'USER' });
+
+      await expect(
+        authService.register({
+          name: 'n'.repeat(120),
+          email: 'max128@example.com',
+          password: `A1${'a'.repeat(126)}`,
+        }),
+      ).resolves.toMatchObject({ name: 'n'.repeat(120) });
+
+      await expect(
+        authService.register({
+          name: 'Valid',
+          email: 'over128@example.com',
+          password: `A1${'a'.repeat(127)}`,
+        }),
+      ).rejects.toThrow(ValidationError);
+
+      await expect(
+        authService.register({
+          name: 'n'.repeat(121),
+          email: 'name121@example.com',
+          password: 'Password123',
+        }),
+      ).rejects.toThrow(ValidationError);
+    });
+  });
 });

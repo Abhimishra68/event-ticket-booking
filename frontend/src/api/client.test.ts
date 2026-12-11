@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from './client';
+import {
+  ApiError,
+  apiClient,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  normalizeApiBaseUrl,
+  TOKEN_STORAGE_KEY,
+  USER_STORAGE_KEY,
+} from './client';
 
 describe('apiClient session & error resilience', () => {
   beforeEach(() => {
@@ -91,5 +98,48 @@ describe('apiClient session & error resilience', () => {
       status: 502,
       code: 'REQUEST_FAILED',
     });
+  });
+
+  it('aborts hung requests after the timeout window and throws ApiError 408 REQUEST_TIMEOUT', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn().mockImplementation(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+          }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const pending = apiClient.listEvents();
+      expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+
+      const assertion = expect(pending).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 408,
+        code: 'REQUEST_TIMEOUT',
+      });
+
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('normalizes VITE_API_BASE_URL values cleanly with or without /api suffix and trailing slashes', () => {
+    expect(DEFAULT_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+    expect(normalizeApiBaseUrl(undefined)).toBe('http://localhost:4000/api');
+    expect(normalizeApiBaseUrl('https://event-api.onrender.com')).toBe(
+      'https://event-api.onrender.com/api',
+    );
+    expect(normalizeApiBaseUrl('https://event-api.onrender.com/')).toBe(
+      'https://event-api.onrender.com/api',
+    );
+    expect(normalizeApiBaseUrl('https://event-api.onrender.com/api/')).toBe(
+      'https://event-api.onrender.com/api',
+    );
   });
 });

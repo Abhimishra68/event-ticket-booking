@@ -3,6 +3,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, apiClient } from '../api/client';
 import { useToast } from '../context/toast-context';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { BookingDto, EventDto } from '../types/api';
 import { formatEventDateTime, formatInr } from '../utils/format';
@@ -28,8 +29,10 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
   const [confirmedBooking, setConfirmedBooking] = useState<BookingDto | null>(null);
   const idempotencyRef = useRef<{ eventId: string; tickets: number; key: string } | null>(null);
   const submittingRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEscapeKey(!isSubmitting, onClose);
+  useDialogFocus(true, dialogRef);
 
   const isSoldOut = event.seatsAvailable <= 0;
   const parsedTickets = /^\d+$/.test(ticketsText.trim()) ? Number(ticketsText.trim()) : NaN;
@@ -105,9 +108,11 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="book-modal-title"
+      tabIndex={-1}
       className="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
     >
       <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">

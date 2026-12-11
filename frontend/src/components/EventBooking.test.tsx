@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiClient } from '../api/client';
@@ -310,5 +311,47 @@ describe('EventCard & BookModal', () => {
     );
 
     expect(screen.getByRole('button', { name: /confirm booking|sold out/i })).toBeDisabled();
+  });
+
+  it('moves keyboard focus into BookModal on open, traps Tab inside dialog, and restores focus on close', async () => {
+    const user = userEvent.setup();
+
+    function ModalHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <MemoryRouter>
+          <button type="button" onClick={() => setOpen(true)}>
+            Launch Book Modal
+          </button>
+          {open && (
+            <BookModal event={BASE_EVENT} onClose={() => setOpen(false)} onBooked={vi.fn()} />
+          )}
+        </MemoryRouter>
+      );
+    }
+
+    render(<ModalHarness />);
+
+    const launcher = screen.getByRole('button', { name: /launch book modal/i });
+    await user.click(launcher);
+
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    for (let i = 0; i < 8; i += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(launcher).toHaveFocus();
   });
 });

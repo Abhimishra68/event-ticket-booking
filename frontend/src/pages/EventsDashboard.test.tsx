@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client';
 import { AuthProvider } from '../context/AuthContext';
@@ -283,5 +283,58 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
 
     await user.click(screen.getByRole('button', { name: /close booking dialog/i }));
     expect(screen.getAllByText(/0 seats left/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('clears stale events, replaces Retry with Clear filters on invalid URL search params, and resets filter errors when navigating', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.searchEvents).mockResolvedValue([UPCOMING_EVENTS[0]!]);
+    vi.mocked(apiClient.listEvents).mockResolvedValue(UPCOMING_EVENTS);
+
+    function NavControls() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate('/?minPrice=5000&maxPrice=100')}>
+          Go Invalid URL
+        </button>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/?category=CONCERT']}>
+        <LocationSearchObserver />
+        <NavControls />
+        <EventsDashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Midnight Rock Live')).toBeInTheDocument();
+
+    // First trigger local filter validation error inside EventSearchFilters
+    const minPriceInput = screen.getByLabelText(/min price/i);
+    const maxPriceInput = screen.getByLabelText(/max price/i);
+    await user.type(minPriceInput, '900');
+    await user.type(maxPriceInput, '100');
+    await user.click(screen.getByRole('button', { name: /search events/i }));
+    expect(screen.getByText(/minimum price cannot exceed maximum price/i)).toBeInTheDocument();
+
+    // External URL navigation to invalid query params clears stale events + offers Clear filters (not Retry)
+    await user.click(screen.getByRole('button', { name: /go invalid url/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Midnight Rock Live')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument();
+
+    const clearFiltersBtn = screen.getByRole('button', { name: /clear filters/i });
+    await user.click(clearFiltersBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search')).toHaveTextContent('');
+    });
+    // Local form validation banner must also be cleared once initialValues synced back to empty
+    expect(
+      screen.queryByText(/minimum price cannot exceed maximum price/i),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText('Cloud Engineering Summit')).toBeInTheDocument();
   });
 });

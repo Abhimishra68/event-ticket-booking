@@ -14,10 +14,17 @@ import type {
 
 export const TOKEN_STORAGE_KEY = 'stagepass_token';
 export const USER_STORAGE_KEY = 'stagepass_user';
+export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ||
-  'http://localhost:4000/api';
+export function normalizeApiBaseUrl(rawUrl?: string): string {
+  const trimmed = rawUrl?.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return 'http://localhost:4000/api';
+  }
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+}
+
+const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL as string | undefined);
 
 export class ApiError extends Error {
   readonly status: number;
@@ -44,10 +51,43 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers,
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  const externalSignal = init.signal;
+
+  const handleExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', handleExternalAbort, { once: true });
+    }
+  }
+
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new DOMException('Request timed out', 'AbortError'));
+  }, DEFAULT_REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError(408, 'REQUEST_TIMEOUT', 'Request timed out. Please try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', handleExternalAbort);
+  }
 
   const text = await response.text();
   let parsed: unknown = null;

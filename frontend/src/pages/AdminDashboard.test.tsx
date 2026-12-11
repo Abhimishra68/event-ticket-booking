@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -333,5 +333,87 @@ describe('AdminDashboardPage', () => {
       expect(screen.queryByText('Admin Managed Summit')).not.toBeInTheDocument();
     });
     expect(screen.getByRole('status')).toHaveTextContent(/2 confirmed booking/i);
+  });
+
+  it('prevents duplicate createEvent and addSeats submissions on synchronous double submit and traps focus in admin modals', async () => {
+    const user = userEvent.setup();
+    seedSession('ADMIN');
+
+    let resolveCreate!: (event: EventDto) => void;
+    let resolveAddSeats!: (event: EventDto) => void;
+
+    vi.mocked(apiClient.listEvents).mockResolvedValue([ACTIVE_EVENT]);
+    vi.mocked(apiClient.createEvent).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    vi.mocked(apiClient.addSeats).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAddSeats = resolve;
+        }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Admin Managed Summit');
+
+    // Open Create Event modal -> focus must enter dialog
+    await user.click(screen.getByRole('button', { name: /create event/i }));
+    const createDialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(createDialog.contains(document.activeElement)).toBe(true);
+    });
+
+    await user.type(screen.getByLabelText(/event code/i), 'SYNC-CREATE');
+    await user.type(screen.getByLabelText(/event name/i), 'Sync Lock Event');
+    await user.type(screen.getByLabelText(/venue/i), 'Hall B');
+    await user.type(screen.getByLabelText(/date & time/i), '2028-11-15T18:00');
+    await user.type(screen.getByLabelText(/ticket price/i), '450');
+    await user.type(screen.getByLabelText(/seats available/i), '25');
+
+    const createForm = createDialog.querySelector('form');
+    expect(createForm).not.toBeNull();
+    fireEvent.submit(createForm!);
+    fireEvent.submit(createForm!);
+
+    expect(apiClient.createEvent).toHaveBeenCalledTimes(1);
+
+    resolveCreate({
+      ...ACTIVE_EVENT,
+      id: 'evt-sync-1',
+      code: 'SYNC-CREATE',
+      name: 'Sync Lock Event',
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Open Add Seats modal -> synchronous double submit fires addSeats once
+    await user.click(screen.getAllByRole('button', { name: /add seats/i })[0]!);
+    const seatsDialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(seatsDialog.contains(document.activeElement)).toBe(true);
+    });
+
+    const seatsForm = seatsDialog.querySelector('form');
+    expect(seatsForm).not.toBeNull();
+    fireEvent.submit(seatsForm!);
+    fireEvent.submit(seatsForm!);
+
+    expect(apiClient.addSeats).toHaveBeenCalledTimes(1);
+
+    resolveAddSeats({ ...ACTIVE_EVENT, seatsAvailable: ACTIVE_EVENT.seatsAvailable + 10 });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 });

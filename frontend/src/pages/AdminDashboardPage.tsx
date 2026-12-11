@@ -9,9 +9,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, apiClient } from '../api/client';
 import { useToast } from '../context/toast-context';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { ALLOWED_CATEGORIES, type EventCategory, type EventDto } from '../types/api';
 import {
@@ -99,6 +100,14 @@ export function AdminDashboardPage() {
   const [deletingEvent, setDeletingEvent] = useState<EventDto | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const savingFormRef = useRef(false);
+  const addingSeatsRef = useRef(false);
+  const deletingEventRef = useRef(false);
+
+  const formDialogRef = useRef<HTMLDivElement>(null);
+  const addSeatsDialogRef = useRef<HTMLDivElement>(null);
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+
   const loadEvents = useCallback(async (withPast: boolean) => {
     setIsLoading(true);
     setPageError(null);
@@ -161,6 +170,9 @@ export function AdminDashboardPage() {
   useEscapeKey(isFormOpen && !isSavingForm, closeFormModal);
   useEscapeKey(addSeatsEvent !== null && !isAddingSeats, closeAddSeatsModal);
   useEscapeKey(deletingEvent !== null && !isDeleting, closeDeleteModal);
+  useDialogFocus(isFormOpen, formDialogRef);
+  useDialogFocus(addSeatsEvent !== null, addSeatsDialogRef);
+  useDialogFocus(deletingEvent !== null, deleteDialogRef);
 
   const updateField = <K extends AdminEventField>(field: K, value: EventFormState[K]) => {
     setFormState((prev) => ({ ...prev, [field]: value }));
@@ -201,6 +213,9 @@ export function AdminDashboardPage() {
 
   const handleSaveEvent = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (savingFormRef.current) {
+      return;
+    }
     setFormError(null);
     setFieldErrors({});
     setStatusMessage(null);
@@ -261,6 +276,7 @@ export function AdminDashboardPage() {
     }
 
     if (editingEvent) {
+      savingFormRef.current = true;
       setIsSavingForm(true);
       try {
         const updated = await apiClient.updateEvent(editingEvent.id, {
@@ -282,6 +298,7 @@ export function AdminDashboardPage() {
       } catch (err) {
         applyServerErrorToForm(err, 'Could not update event. Please try again.');
       } finally {
+        savingFormRef.current = false;
         setIsSavingForm(false);
       }
       return;
@@ -291,6 +308,7 @@ export function AdminDashboardPage() {
       return;
     }
 
+    savingFormRef.current = true;
     setIsSavingForm(true);
     try {
       const created = await apiClient.createEvent({
@@ -311,6 +329,7 @@ export function AdminDashboardPage() {
     } catch (err) {
       applyServerErrorToForm(err, 'Could not create event. Please try again.');
     } finally {
+      savingFormRef.current = false;
       setIsSavingForm(false);
     }
   };
@@ -323,7 +342,7 @@ export function AdminDashboardPage() {
 
   const handleConfirmAddSeats = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!addSeatsEvent) {
+    if (!addSeatsEvent || addingSeatsRef.current) {
       return;
     }
 
@@ -337,6 +356,7 @@ export function AdminDashboardPage() {
       return;
     }
 
+    addingSeatsRef.current = true;
     setIsAddingSeats(true);
     try {
       const updated = await apiClient.addSeats(addSeatsEvent.id, parsed);
@@ -354,16 +374,18 @@ export function AdminDashboardPage() {
       setAddSeatsError(message);
       toast.error(message);
     } finally {
+      addingSeatsRef.current = false;
       setIsAddingSeats(false);
     }
   };
 
   const handleConfirmDeleteEvent = async () => {
-    if (!deletingEvent) {
+    if (!deletingEvent || deletingEventRef.current) {
       return;
     }
 
     const targetEvent = deletingEvent;
+    deletingEventRef.current = true;
     setPageError(null);
     setStatusMessage(null);
     setIsDeleting(true);
@@ -384,6 +406,7 @@ export function AdminDashboardPage() {
       setPageError(message);
       toast.error(message);
     } finally {
+      deletingEventRef.current = false;
       setIsDeleting(false);
     }
   };
@@ -570,9 +593,11 @@ export function AdminDashboardPage() {
 
       {isFormOpen && (
         <div
+          ref={formDialogRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="admin-event-modal-title"
+          tabIndex={-1}
           className="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
         >
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
@@ -828,9 +853,11 @@ export function AdminDashboardPage() {
 
       {addSeatsEvent && (
         <div
+          ref={addSeatsDialogRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-seats-modal-title"
+          tabIndex={-1}
           className="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
         >
           <div className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
@@ -911,9 +938,11 @@ export function AdminDashboardPage() {
 
       {deletingEvent && (
         <div
+          ref={deleteDialogRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="admin-delete-dialog-title"
+          tabIndex={-1}
           className="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
         >
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">

@@ -53,6 +53,7 @@ export function EventSearchFilters({
     setTo(initialValues.to);
     setMinPriceText(initialValues.minPriceText);
     setMaxPriceText(initialValues.maxPriceText);
+    setValidationError(null);
   }, [
     initialValues.name,
     initialValues.venue,

@@ -310,4 +310,164 @@ test.describe('Adversarial QA & Journey 2 E2E Flows', () => {
       await deleteTempEvent(request, adminToken, created.id);
     }
   });
+
+  test('Latency and connection-drop recovery on booking shows loading, recovers without duplicate booking, and succeeds on retry', async ({
+    page,
+    request,
+  }) => {
+    const suffix = Date.now().toString().slice(-6);
+    const code = `E2E-REC-${suffix}`;
+    const name = `QA Recovery Event ${suffix}`;
+    const { token: adminToken } = await apiLogin(request, ADMIN_EMAIL, ADMIN_PASSWORD);
+    const created = await createTempEvent(request, adminToken, {
+      code,
+      name,
+      seatsAvailable: 6,
+    });
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    try {
+      await loginThroughUi(page, USER_EMAIL, USER_PASSWORD);
+      await filterToSingleEvent(page, name);
+
+      let bookAttempts = 0;
+      await page.route(`**/api/events/${created.id}/book`, async (route) => {
+        bookAttempts += 1;
+        if (bookAttempts === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await route.abort('connectionreset');
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.getByRole('button', { name: /^book$/i }).first().click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('button', { name: /confirm booking/i }).click();
+
+      // Slow in-flight request shows disabled submitting state before failing cleanly
+      await expect(dialog.getByRole('button', { name: /confirming/i })).toBeDisabled();
+      await expect(dialog.getByRole('alert')).toContainText(/could not complete booking|timed out/i);
+      await expect(dialog.getByRole('heading', { name: /booking confirmed/i })).not.toBeVisible();
+
+      // Retry succeeds cleanly and decrements seats strictly once
+      await dialog.getByRole('button', { name: /confirm booking/i }).click();
+      await expect(dialog.getByRole('heading', { name: /booking confirmed/i })).toBeVisible();
+      await dialog.getByRole('button', { name: /done/i }).click();
+
+      await expect(page.getByText(/5 seats left/i).first()).toBeVisible();
+      expect(bookAttempts).toBe(2);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await page.unroute(`**/api/events/${created.id}/book`);
+      await deleteTempEvent(request, adminToken, created.id);
+    }
+  });
+
+  test('Browser refresh, Back/Forward navigation, and invalid URL filter recovery stay consistent', async ({
+    page,
+    request,
+  }) => {
+    const suffix = Date.now().toString().slice(-6);
+    const code = `E2E-NAV-${suffix}`;
+    const name = `QA Nav Concert ${suffix}`;
+    const { token: adminToken } = await apiLogin(request, ADMIN_EMAIL, ADMIN_PASSWORD);
+    const created = await createTempEvent(request, adminToken, {
+      code,
+      name,
+      seatsAvailable: 4,
+    });
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    try {
+      await loginThroughUi(page, USER_EMAIL, USER_PASSWORD);
+      await page.getByRole('textbox', { name: 'Event Name' }).fill(name);
+      await page.getByLabel(/category/i).selectOption('CONCERT');
+      await page.getByRole('button', { name: 'Search Events' }).click();
+
+      await expect(page).toHaveURL(/category=CONCERT/);
+      await expect(page.getByRole('heading', { name })).toBeVisible();
+
+      // Reload preserves URL query & matching results
+      await page.reload();
+      await expect(page.getByRole('textbox', { name: 'Event Name' })).toHaveValue(name);
+      await expect(page.getByRole('heading', { name })).toBeVisible();
+
+      // Visiting invalid price range in URL clears stale cards and offers Clear filters
+      await page.goto('/?minPrice=5000&maxPrice=100');
+      await expect(page.getByRole('alert')).toContainText(/minimum price cannot exceed/i);
+      await expect(page.getByRole('button', { name: /^retry$/i })).not.toBeVisible();
+      await expect(page.getByRole('heading', { name })).not.toBeVisible();
+
+      await page.getByRole('button', { name: /clear filters/i }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByRole('heading', { name: /upcoming events/i })).toBeVisible();
+
+      // Back -> invalid URL, Back again -> filtered URL
+      await page.goBack();
+      await expect(page).toHaveURL(/minPrice=5000/);
+      await page.goBack();
+      await expect(page).toHaveURL(/category=CONCERT/);
+      await expect(page.getByRole('heading', { name })).toBeVisible();
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await deleteTempEvent(request, adminToken, created.id);
+    }
+  });
+
+  test('Keyboard navigation traps focus inside BookModal and returns focus on Escape', async ({
+    page,
+    request,
+  }) => {
+    const suffix = Date.now().toString().slice(-6);
+    const code = `E2E-KBD-${suffix}`;
+    const name = `QA Keyboard ${suffix}`;
+    const { token: adminToken } = await apiLogin(request, ADMIN_EMAIL, ADMIN_PASSWORD);
+    const created = await createTempEvent(request, adminToken, {
+      code,
+      name,
+      seatsAvailable: 4,
+    });
+
+    try {
+      await loginThroughUi(page, USER_EMAIL, USER_PASSWORD);
+      await filterToSingleEvent(page, name);
+
+      const bookBtn = page.getByRole('button', { name: /^book$/i }).first();
+      await bookBtn.focus();
+      await page.keyboard.press('Enter');
+
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+
+      const focusInsideOnOpen = await page.evaluate(() =>
+        Boolean(document.querySelector('[role="dialog"]')?.contains(document.activeElement)),
+      );
+      expect(focusInsideOnOpen).toBe(true);
+
+      for (let i = 0; i < 8; i += 1) {
+        await page.keyboard.press('Tab');
+        const insideDuringTab = await page.evaluate(() =>
+          Boolean(document.querySelector('[role="dialog"]')?.contains(document.activeElement)),
+        );
+        expect(insideDuringTab).toBe(true);
+      }
+
+      await page.keyboard.press('Shift+Tab');
+      const insideAfterShiftTab = await page.evaluate(() =>
+        Boolean(document.querySelector('[role="dialog"]')?.contains(document.activeElement)),
+      );
+      expect(insideAfterShiftTab).toBe(true);
+
+      await page.keyboard.press('Escape');
+      await expect(dialog).not.toBeVisible();
+      await expect(bookBtn).toBeFocused();
+    } finally {
+      await deleteTempEvent(request, adminToken, created.id);
+    }
+  });
 });

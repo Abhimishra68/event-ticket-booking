@@ -769,4 +769,100 @@ describe('EventService', () => {
       expect(secondAdd.seatsAvailable).toBe(35);
     });
   });
+
+  describe('boundary and ADR-004 rescheduling rules', () => {
+    it('enforces exact max character bounds for code (64/65), name (200/201), venue (200/201), and permits free 0-paise events', async () => {
+      const { eventService } = createEventService();
+
+      const maxOk = await eventService.createEvent({
+        code: 'C'.repeat(64),
+        name: 'N'.repeat(200),
+        venue: 'V'.repeat(200),
+        category: 'CONFERENCE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 0,
+        seatsAvailable: 10,
+      });
+      expect(maxOk.ticketPricePaise).toBe(0);
+
+      await expect(
+        eventService.createEvent({
+          code: 'C'.repeat(65),
+          name: 'Over Code',
+          venue: 'Hall',
+          category: 'CONCERT',
+          startsAt: FUTURE_DATE_ISO,
+          ticketPricePaise: 100,
+          seatsAvailable: 5,
+        }),
+      ).rejects.toThrow(ValidationError);
+
+      await expect(
+        eventService.createEvent({
+          code: 'OVER-NAME',
+          name: 'N'.repeat(201),
+          venue: 'Hall',
+          category: 'CONCERT',
+          startsAt: FUTURE_DATE_ISO,
+          ticketPricePaise: 100,
+          seatsAvailable: 5,
+        }),
+      ).rejects.toThrow(ValidationError);
+
+      await expect(
+        eventService.createEvent({
+          code: 'OVER-VENUE',
+          name: 'Valid Name',
+          venue: 'V'.repeat(201),
+          category: 'CONCERT',
+          startsAt: FUTURE_DATE_ISO,
+          ticketPricePaise: 100,
+          seatsAvailable: 5,
+        }),
+      ).rejects.toThrow(ValidationError);
+    });
+
+    it('rejects strict unknown fields on update and restores rescheduled past events into upcoming listings (ADR-004)', async () => {
+      const fixedNow = new Date('2026-06-15T12:00:00.000Z');
+      const { eventService } = createEventService(fixedNow);
+
+      const pastEvent = await eventService.createEvent({
+        code: 'RESCHED-1',
+        name: 'Delayed Show',
+        venue: 'City Hall',
+        category: 'THEATRE',
+        startsAt: '2026-06-14T12:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 20,
+      });
+
+      expect(await eventService.listEvents({}, 'USER')).toHaveLength(0);
+
+      await expect(
+        eventService.updateEvent(pastEvent.id, {
+          code: 'RESCHED-1',
+          name: 'Delayed Show',
+          venue: 'City Hall',
+          category: 'THEATRE',
+          startsAt: FUTURE_DATE_ISO,
+          ticketPricePaise: 50000,
+          unexpectedField: 'nope',
+        } as unknown as Parameters<typeof eventService.updateEvent>[1]),
+      ).rejects.toThrow(ValidationError);
+
+      const updated = await eventService.updateEvent(pastEvent.id, {
+        code: 'RESCHED-1',
+        name: 'Rescheduled Show',
+        venue: 'City Hall',
+        category: 'THEATRE',
+        startsAt: '2026-06-20T12:00:00.000Z',
+        ticketPricePaise: 50000,
+      });
+
+      expect(updated.name).toBe('Rescheduled Show');
+      const upcoming = await eventService.listEvents({}, 'USER');
+      expect(upcoming).toHaveLength(1);
+      expect(upcoming[0]?.id).toBe(pastEvent.id);
+    });
+  });
 });

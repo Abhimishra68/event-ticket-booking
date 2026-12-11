@@ -1,8 +1,9 @@
 import { AlertTriangle, Calendar, MapPin, RotateCw, Ticket, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, apiClient } from '../api/client';
 import { useToast } from '../context/toast-context';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { BookingWithEventDto } from '../types/api';
 import { canCancelBooking, formatEventDateTime, formatInr } from '../utils/format';
@@ -15,9 +16,12 @@ export function MyBookingsPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [confirmingBooking, setConfirmingBooking] = useState<BookingWithEventDto | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+  const cancellingRef = useRef(false);
+  const cancelDialogRef = useRef<HTMLDivElement>(null);
 
   const closeConfirmDialog = useCallback(() => setConfirmingBooking(null), []);
   useEscapeKey(confirmingBooking !== null && !isCancelling, closeConfirmDialog);
+  useDialogFocus(confirmingBooking !== null, cancelDialogRef);
 
   const loadBookings = useCallback(async () => {
     setIsLoading(true);
@@ -43,11 +47,12 @@ export function MyBookingsPage() {
   }, [loadBookings]);
 
   const handleConfirmCancel = async () => {
-    if (!confirmingBooking) {
+    if (!confirmingBooking || cancellingRef.current) {
       return;
     }
 
     const bookingId = confirmingBooking.id;
+    cancellingRef.current = true;
     setErrorMessage(null);
     setSuccessMessage(null);
     setIsCancelling(true);
@@ -82,6 +87,7 @@ export function MyBookingsPage() {
       setErrorMessage(message);
       toast.error(message);
     } finally {
+      cancellingRef.current = false;
       setIsCancelling(false);
     }
   };
@@ -260,9 +266,11 @@ export function MyBookingsPage() {
 
       {confirmingBooking && (
         <div
+          ref={cancelDialogRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="cancel-dialog-title"
+          tabIndex={-1}
           className="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
         >
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">

@@ -117,6 +117,7 @@ export function EventsDashboardPage() {
   const [events, setEvents] = useState<EventDto[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isUrlValidationError, setIsUrlValidationError] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<EventDto | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -134,7 +135,9 @@ export function EventsDashboardPage() {
     const { hasAnyFilter, apiParams, validationError } = buildSearchRequestFromUrl(currentParams);
 
     if (validationError) {
+      setEvents([]);
       setErrorMessage(validationError);
+      setIsUrlValidationError(true);
       setIsLoading(false);
       return;
     }
@@ -142,6 +145,7 @@ export function EventsDashboardPage() {
     const fetchEvents = async () => {
       setIsLoading(true);
       setErrorMessage(null);
+      setIsUrlValidationError(false);
       try {
         const data = hasAnyFilter
           ? await apiClient.searchEvents(apiParams)
@@ -286,14 +290,24 @@ export function EventsDashboardPage() {
           className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:flex-row sm:items-center sm:justify-between"
         >
           <span>{errorMessage}</span>
-          <button
-            type="button"
-            onClick={handleRetry}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-          >
-            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Retry
-          </button>
+          {isUrlValidationError ? (
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex shrink-0 items-center justify-center rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              Clear filters
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </button>
+          )}
         </div>
       )}
 

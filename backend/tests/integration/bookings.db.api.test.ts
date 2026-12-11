@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { disconnectPrisma, getPrismaClient } from '../../src/lib/prisma';
+import { MAX_PG_INT } from '../../src/validators/zod-utils';
 
 const TEST_CODE_PREFIX = 'BKGTEST-';
 const TEST_EMAIL_DOMAIN = '@bkgtest.local';
@@ -768,6 +769,120 @@ describe('Bookings Real PostgreSQL Integration API', () => {
         status: 'CANCELLED',
         totalPricePaise: 150000,
       });
+    });
+
+    it('supports free 0-paise bookings while preserving price snapshot and enforces Idempotency-Key header bounds', async () => {
+      const { token: adminToken } = await createTestUser('free-admin', 'ADMIN');
+      const { token: userToken } = await createTestUser('free-user', 'USER');
+
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}FREE`,
+          name: 'Community Free Meetup',
+          venue: 'Open Auditorium',
+          category: 'CONFERENCE',
+          startsAt: new Date(Date.now() + 24 * HOUR_MS),
+          ticketPricePaise: 0,
+          seatsAvailable: 10,
+        },
+      });
+
+      for (const badKey of ['', '   ', 'k'.repeat(129)]) {
+        const invalidRes = await request(app)
+          .post(`/api/events/${event.id}/book`)
+          .set('Authorization', `Bearer ${userToken}`)
+          .set('Idempotency-Key', badKey)
+          .send({ tickets: 1 });
+        expect(invalidRes.status).toBe(400);
+      }
+
+      const maxKey = 'k'.repeat(128);
+      const bookRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .set('Idempotency-Key', maxKey)
+        .send({ tickets: 2 });
+
+      expect(bookRes.status).toBe(201);
+      expect(bookRes.body.unitPricePaise).toBe(0);
+      expect(bookRes.body.totalPricePaise).toBe(0);
+
+      const replayRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .set('Idempotency-Key', maxKey)
+        .send({ tickets: 2 });
+      expect(replayRes.status).toBe(201);
+      expect(replayRes.body.id).toBe(bookRes.body.id);
+
+      const editRes = await request(app)
+        .put(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: event.code,
+          name: event.name,
+          venue: event.venue,
+          category: event.category,
+          startsAt: event.startsAt.toISOString(),
+          ticketPricePaise: 99900,
+        });
+      expect(editRes.status).toBe(200);
+
+      const historyRes = await request(app)
+        .get('/api/bookings/me')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(historyRes.status).toBe(200);
+      expect(historyRes.body[0]).toMatchObject({
+        id: bookRes.body.id,
+        unitPricePaise: 0,
+        totalPricePaise: 0,
+      });
+    });
+
+    it('rejects cancellation with 400 VALIDATION_ERROR and rolls back transaction cleanly when restoring seats would overflow INT4', async () => {
+      const { token: adminToken } = await createTestUser('ovf-admin', 'ADMIN');
+      const { token: userToken } = await createTestUser('ovf-user', 'USER');
+
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}OVF`,
+          name: 'Near Int Max Event',
+          venue: 'Mega Stadium',
+          category: 'SPORTS',
+          startsAt: new Date(Date.now() + 24 * HOUR_MS),
+          ticketPricePaise: 100,
+          seatsAvailable: MAX_PG_INT - 10,
+        },
+      });
+
+      const bookRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 10 });
+      expect(bookRes.status).toBe(201);
+
+      const addSeatsRes = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 15 });
+      expect(addSeatsRes.status).toBe(200);
+      expect(addSeatsRes.body.seatsAvailable).toBe(MAX_PG_INT - 5);
+
+      const cancelRes = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${userToken}`);
+
+      expect(cancelRes.status).toBe(400);
+      expect(cancelRes.body.error.code).toBe('VALIDATION_ERROR');
+
+      const persistedEvent = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+      expect(persistedEvent.seatsAvailable).toBe(MAX_PG_INT - 5);
+
+      const persistedBooking = await prisma.booking.findUniqueOrThrow({
+        where: { id: bookRes.body.id },
+      });
+      expect(persistedBooking.status).toBe('CONFIRMED');
+      expect(persistedBooking.cancelledAt).toBeNull();
     });
   });
 });

@@ -3,6 +3,7 @@ import { Prisma, type Booking as PrismaBookingModel } from '@prisma/client';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors/app-error';
 import { getPrismaClient } from '../lib/prisma';
 import { withDeadlockRetry } from '../lib/tx-retry';
+import { MAX_PG_INT } from '../validators/zod-utils';
 import type {
   BookingRecord,
   BookingRepository,
@@ -186,76 +187,95 @@ export class PrismaBookingRepository implements BookingRepository {
   async cancelBookingAtomically(input: CancelBookingInput): Promise<BookingRecord> {
     const prisma = getPrismaClient();
 
-    return withDeadlockRetry(() =>
-      prisma.$transaction(
-        async (tx) => {
-          const updatedRows = await tx.$queryRaw<BookingQueryRow[]>`
-            UPDATE bookings AS b
-            SET status = 'CANCELLED'::"BookingStatus",
-                cancelled_at = ${input.now}
-            FROM events AS e
-            WHERE b.id = ${input.bookingId}::uuid
-              AND b.user_id = ${input.userId}::uuid
-              AND b.status = 'CONFIRMED'::"BookingStatus"
-              AND e.id = b.event_id
-              AND e.deleted_at IS NULL
-              AND e.starts_at > ${input.now}
-            RETURNING
-              b.id,
-              b.user_id,
-              b.event_id,
-              b.tickets,
-              b.unit_price_paise,
-              b.total_price_paise,
-              b.status::text AS status,
-              b.booked_at,
-              b.cancelled_at
-          `;
+    try {
+      return await withDeadlockRetry(() =>
+        prisma.$transaction(
+          async (tx) => {
+            const updatedRows = await tx.$queryRaw<BookingQueryRow[]>`
+              UPDATE bookings AS b
+              SET status = 'CANCELLED'::"BookingStatus",
+                  cancelled_at = ${input.now}
+              FROM events AS e
+              WHERE b.id = ${input.bookingId}::uuid
+                AND b.user_id = ${input.userId}::uuid
+                AND b.status = 'CONFIRMED'::"BookingStatus"
+                AND e.id = b.event_id
+                AND e.deleted_at IS NULL
+                AND e.starts_at > ${input.now}
+              RETURNING
+                b.id,
+                b.user_id,
+                b.event_id,
+                b.tickets,
+                b.unit_price_paise,
+                b.total_price_paise,
+                b.status::text AS status,
+                b.booked_at,
+                b.cancelled_at
+            `;
 
-          const updatedRow = updatedRows[0];
-          if (!updatedRow) {
-            const existing = await tx.booking.findUnique({
-              where: { id: input.bookingId },
-              include: { event: true },
+            const updatedRow = updatedRows[0];
+            if (!updatedRow) {
+              const existing = await tx.booking.findUnique({
+                where: { id: input.bookingId },
+                include: { event: true },
+              });
+              if (!existing) {
+                throw new NotFoundError('Booking not found');
+              }
+              if (existing.userId !== input.userId) {
+                throw new ForbiddenError('You can only cancel your own bookings');
+              }
+              if (existing.status !== 'CONFIRMED') {
+                throw new ConflictError('Booking is already cancelled');
+              }
+              if (existing.event.deletedAt !== null) {
+                throw new ConflictError('Cannot cancel booking for a deleted event');
+              }
+              if (existing.event.startsAt.getTime() <= input.now.getTime()) {
+                throw new ConflictError('Cannot cancel booking after the event has started');
+              }
+              throw new ConflictError('Booking could not be cancelled');
+            }
+
+            const maxSeatsBeforeRestore = MAX_PG_INT - updatedRow.tickets;
+            const restored = await tx.event.updateMany({
+              where: {
+                id: updatedRow.event_id,
+                seatsAvailable: { lte: maxSeatsBeforeRestore },
+              },
+              data: { seatsAvailable: { increment: updatedRow.tickets } },
             });
-            if (!existing) {
-              throw new NotFoundError('Booking not found');
-            }
-            if (existing.userId !== input.userId) {
-              throw new ForbiddenError('You can only cancel your own bookings');
-            }
-            if (existing.status !== 'CONFIRMED') {
-              throw new ConflictError('Booking is already cancelled');
-            }
-            if (existing.event.deletedAt !== null) {
-              throw new ConflictError('Cannot cancel booking for a deleted event');
-            }
-            if (existing.event.startsAt.getTime() <= input.now.getTime()) {
-              throw new ConflictError('Cannot cancel booking after the event has started');
-            }
-            throw new ConflictError('Booking could not be cancelled');
-          }
 
-          await tx.event.update({
-            where: { id: updatedRow.event_id },
-            data: { seatsAvailable: { increment: updatedRow.tickets } },
-          });
+            if (restored.count === 0) {
+              throw new ValidationError('Updated seat count exceeds maximum supported integer');
+            }
 
-          return {
-            id: updatedRow.id,
-            userId: updatedRow.user_id,
-            eventId: updatedRow.event_id,
-            tickets: updatedRow.tickets,
-            unitPricePaise: updatedRow.unit_price_paise,
-            totalPricePaise: updatedRow.total_price_paise,
-            status: updatedRow.status as BookingStatus,
-            bookedAt: updatedRow.booked_at,
-            cancelledAt: updatedRow.cancelled_at,
-          };
-        },
-        { maxWait: 15000, timeout: 15000 },
-      ),
-    );
+            return {
+              id: updatedRow.id,
+              userId: updatedRow.user_id,
+              eventId: updatedRow.event_id,
+              tickets: updatedRow.tickets,
+              unitPricePaise: updatedRow.unit_price_paise,
+              totalPricePaise: updatedRow.total_price_paise,
+              status: updatedRow.status as BookingStatus,
+              bookedAt: updatedRow.booked_at,
+              cancelledAt: updatedRow.cancelled_at,
+            };
+          },
+          { maxWait: 15000, timeout: 15000 },
+        ),
+      );
+    } catch (error) {
+      const sqlState = getPgSqlState(error);
+      if (
+        sqlState === '22003' ||
+        (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2020')
+      ) {
+        throw new ValidationError('Updated seat count exceeds maximum supported integer');
+      }
+      throw error;
+    }
   }
 
   async findById(id: string): Promise<BookingRecord | null> {
