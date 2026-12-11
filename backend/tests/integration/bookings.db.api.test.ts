@@ -390,4 +390,153 @@ describe('Bookings Real PostgreSQL Integration API', () => {
       });
     });
   });
+
+  describe('POST /api/bookings/:id/cancel', () => {
+    it('returns 401 when unauthenticated', async () => {
+      const res = await request(app).post(
+        '/api/bookings/11111111-1111-4111-8111-111111111111/cancel',
+      );
+      expect(res.status).toBe(401);
+    });
+
+    it('returns 400 for an invalid booking UUID', async () => {
+      const { token } = await createTestUser('cancel-bad-uuid', 'USER');
+      const res = await request(app)
+        .post('/api/bookings/not-a-uuid/cancel')
+        .set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(400);
+    });
+
+    it('returns 404 for a non-existent booking UUID', async () => {
+      const { token } = await createTestUser('cancel-missing', 'USER');
+      const res = await request(app)
+        .post('/api/bookings/99999999-9999-4999-8999-999999999999/cancel')
+        .set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(404);
+    });
+
+    it('returns 403 when a different USER or non-owner ADMIN attempts to cancel, leaving booking and seats unchanged', async () => {
+      const { token: ownerToken } = await createTestUser('cancel-owner', 'USER');
+      const { token: otherUserToken } = await createTestUser('cancel-other', 'USER');
+      const { token: adminToken } = await createTestUser('cancel-admin', 'ADMIN');
+
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}CANCEL-403`,
+          name: 'Ownership Concert',
+          venue: 'Arena',
+          category: 'CONCERT',
+          startsAt: new Date(Date.now() + 48 * HOUR_MS),
+          ticketPricePaise: 50000,
+          seatsAvailable: 10,
+        },
+      });
+
+      const bookRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ tickets: 3 });
+      expect(bookRes.status).toBe(201);
+
+      const otherRes = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${otherUserToken}`);
+      expect(otherRes.status).toBe(403);
+
+      const adminRes = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(adminRes.status).toBe(403);
+
+      const bookingInDb = await prisma.booking.findUniqueOrThrow({
+        where: { id: bookRes.body.id },
+      });
+      expect(bookingInDb.status).toBe('CONFIRMED');
+
+      const eventInDb = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+      expect(eventInDb.seatsAvailable).toBe(7);
+    });
+
+    it('returns 409 when the event has already started and leaves booking CONFIRMED and seats unchanged', async () => {
+      const { user, token } = await createTestUser('cancel-past', 'USER');
+
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}CANCEL-PAST`,
+          name: 'Already Started Show',
+          venue: 'Club',
+          category: 'THEATRE',
+          startsAt: new Date(Date.now() - 1 * HOUR_MS),
+          ticketPricePaise: 30000,
+          seatsAvailable: 8,
+        },
+      });
+
+      const booking = await prisma.booking.create({
+        data: {
+          userId: user.id,
+          eventId: event.id,
+          tickets: 2,
+          unitPricePaise: 30000,
+          totalPricePaise: 60000,
+          status: 'CONFIRMED',
+        },
+      });
+
+      const res = await request(app)
+        .post(`/api/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(409);
+
+      const bookingInDb = await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } });
+      expect(bookingInDb.status).toBe('CONFIRMED');
+
+      const eventInDb = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+      expect(eventInDb.seatsAvailable).toBe(8);
+    });
+
+    it('returns 200 for owner before start, restores seats once, and returns 409 on double cancel', async () => {
+      const { token } = await createTestUser('cancel-ok', 'USER');
+
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}CANCEL-OK`,
+          name: 'Refundable Event',
+          venue: 'Auditorium',
+          category: 'SPORTS',
+          startsAt: new Date(Date.now() + 48 * HOUR_MS),
+          ticketPricePaise: 75000,
+          seatsAvailable: 12,
+        },
+      });
+
+      const bookRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ tickets: 4 });
+      expect(bookRes.status).toBe(201);
+
+      const cancelRes = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(cancelRes.status).toBe(200);
+      expect(cancelRes.body).toMatchObject({
+        id: bookRes.body.id,
+        status: 'CANCELLED',
+        cancelledAt: expect.any(String),
+        tickets: 4,
+      });
+
+      const eventAfterFirst = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+      expect(eventAfterFirst.seatsAvailable).toBe(12);
+
+      const secondCancelRes = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(secondCancelRes.status).toBe(409);
+
+      const eventAfterSecond = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+      expect(eventAfterSecond.seatsAvailable).toBe(12);
+    });
+  });
 });

@@ -1,4 +1,9 @@
-import { ConflictError, NotFoundError, ValidationError } from '../../src/errors/app-error';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../src/errors/app-error';
 import { BookingService } from '../../src/services/booking.service';
 import { EventService } from '../../src/services/event.service';
 import { InMemoryBookingRepository } from '../fakes/in-memory-booking.repository';
@@ -287,6 +292,115 @@ describe('BookingService', () => {
       const { bookingService } = createBookingTestContext();
       const mine = await bookingService.listMyBookings(USER_ID);
       expect(mine).toEqual([]);
+    });
+  });
+
+  describe('cancelBooking', () => {
+    it('rejects an invalid booking UUID with ValidationError (400)', async () => {
+      const { bookingService } = createBookingTestContext();
+      const promise = bookingService.cancelBooking(USER_ID, 'not-a-uuid');
+      await expect(promise).rejects.toThrow(ValidationError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it('rejects an unknown booking UUID with NotFoundError (404)', async () => {
+      const { bookingService } = createBookingTestContext();
+      const promise = bookingService.cancelBooking(
+        USER_ID,
+        '99999999-9999-4999-8999-999999999999',
+      );
+      await expect(promise).rejects.toThrow(NotFoundError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it('rejects non-owner cancellation with ForbiddenError (403) leaving booking and seats unchanged', async () => {
+      const { bookingService, bookingRepository, eventService, eventRepository } =
+        createBookingTestContext();
+      const otherUserId = '22222222-2222-4222-8222-222222222222';
+      const event = await eventService.createEvent({
+        code: 'CANCEL-OWNER',
+        name: 'Owner Check Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: '2026-06-15T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 10,
+      });
+
+      const booking = await bookingService.bookTickets(USER_ID, event.id, { tickets: 3 });
+
+      const promise = bookingService.cancelBooking(otherUserId, booking.id);
+      await expect(promise).rejects.toThrow(ForbiddenError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 403 });
+
+      expect((await bookingRepository.findById(booking.id))?.status).toBe('CONFIRMED');
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(7);
+    });
+
+    it('rejects cancellation after event has started (409) leaving booking CONFIRMED and seats unchanged', async () => {
+      let currentNow = new Date('2026-06-01T12:00:00.000Z');
+      const eventRepository = new InMemoryEventRepository();
+      const bookingRepository = new InMemoryBookingRepository(eventRepository);
+      const eventService = new EventService(eventRepository, () => currentNow);
+      const bookingService = new BookingService(bookingRepository, () => currentNow);
+
+      const event = await eventService.createEvent({
+        code: 'CANCEL-PAST',
+        name: 'Started Event',
+        venue: 'Club',
+        category: 'CONFERENCE',
+        startsAt: '2026-06-02T12:00:00.000Z',
+        ticketPricePaise: 40000,
+        seatsAvailable: 10,
+      });
+
+      const booking = await bookingService.bookTickets(USER_ID, event.id, { tickets: 2 });
+
+      currentNow = new Date('2026-06-02T12:00:00.000Z');
+      const promise = bookingService.cancelBooking(USER_ID, booking.id);
+      await expect(promise).rejects.toThrow(ConflictError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 409 });
+
+      expect((await bookingRepository.findById(booking.id))?.status).toBe('CONFIRMED');
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(8);
+    });
+
+    it('cancels booking for owner before start, returns tickets, and rejects double cancel (409)', async () => {
+      let currentNow = new Date('2026-06-01T12:00:00.000Z');
+      const eventRepository = new InMemoryEventRepository();
+      const bookingRepository = new InMemoryBookingRepository(eventRepository);
+      const eventService = new EventService(eventRepository, () => currentNow);
+      const bookingService = new BookingService(bookingRepository, () => currentNow);
+
+      const event = await eventService.createEvent({
+        code: 'CANCEL-OK',
+        name: 'Cancellable Concert',
+        venue: 'Symphony Hall',
+        category: 'THEATRE',
+        startsAt: '2026-06-15T18:00:00.000Z',
+        ticketPricePaise: 60000,
+        seatsAvailable: 10,
+      });
+
+      const booking = await bookingService.bookTickets(USER_ID, event.id, { tickets: 4 });
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(6);
+
+      const cancelTime = new Date('2026-06-05T09:00:00.000Z');
+      currentNow = cancelTime;
+
+      const cancelled = await bookingService.cancelBooking(USER_ID, booking.id);
+      expect(cancelled).toMatchObject({
+        id: booking.id,
+        status: 'CANCELLED',
+        cancelledAt: cancelTime,
+        tickets: 4,
+      });
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(10);
+
+      const secondPromise = bookingService.cancelBooking(USER_ID, booking.id);
+      await expect(secondPromise).rejects.toThrow(ConflictError);
+      await expect(secondPromise).rejects.toMatchObject({ statusCode: 409 });
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(10);
     });
   });
 });
