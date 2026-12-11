@@ -1,4 +1,4 @@
-import { ValidationError } from '../../src/errors/app-error';
+import { ConflictError, ValidationError } from '../../src/errors/app-error';
 import { BookingService } from '../../src/services/booking.service';
 import { EventService } from '../../src/services/event.service';
 import { InMemoryBookingRepository } from '../fakes/in-memory-booking.repository';
@@ -76,6 +76,43 @@ describe('BookingService', () => {
 
       const updatedEvent = await eventRepository.findById(event.id);
       expect(updatedEvent?.seatsAvailable).toBe(7);
+    });
+
+    it('rejects with ConflictError (409) when tickets exceed seatsAvailable and leaves seats unchanged', async () => {
+      const { bookingService, eventService, eventRepository } = createBookingTestContext();
+      const event = await eventService.createEvent({
+        code: 'BKG-EVT-LOW',
+        name: 'Limited Show',
+        venue: 'Club',
+        category: 'THEATRE',
+        startsAt: '2026-06-10T18:00:00.000Z',
+        ticketPricePaise: 30000,
+        seatsAvailable: 5,
+      });
+
+      const overPromise = bookingService.bookTickets(USER_ID, event.id, { tickets: 6 });
+
+      await expect(overPromise).rejects.toThrow(ConflictError);
+      await expect(overPromise).rejects.toMatchObject({ statusCode: 409 });
+
+      const afterOver = await eventRepository.findById(event.id);
+      expect(afterOver?.seatsAvailable).toBe(5);
+
+      const soldOutEvent = await eventService.createEvent({
+        code: 'BKG-EVT-ZERO',
+        name: 'Sold Out Show',
+        venue: 'Club',
+        category: 'THEATRE',
+        startsAt: '2026-06-10T18:00:00.000Z',
+        ticketPricePaise: 30000,
+        seatsAvailable: 0,
+      });
+
+      const soldOutPromise = bookingService.bookTickets(USER_ID, soldOutEvent.id, { tickets: 1 });
+      await expect(soldOutPromise).rejects.toThrow(ConflictError);
+
+      const afterZero = await eventRepository.findById(soldOutEvent.id);
+      expect(afterZero?.seatsAvailable).toBe(0);
     });
   });
 });
