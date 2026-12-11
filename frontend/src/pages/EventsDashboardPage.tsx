@@ -119,6 +119,7 @@ export function EventsDashboardPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<EventDto | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [silentRefreshTick, setSilentRefreshTick] = useState(0);
 
   const searchParamsKey = searchParams.toString();
   const urlFilterValues = useMemo(
@@ -144,7 +145,7 @@ export function EventsDashboardPage() {
         const data = hasAnyFilter
           ? await apiClient.searchEvents(apiParams)
           : await apiClient.listEvents();
-        if (!cancelled) {
+        if (!cancelled && Array.isArray(data)) {
           setEvents(data);
         }
       } catch (err) {
@@ -169,6 +170,47 @@ export function EventsDashboardPage() {
       cancelled = true;
     };
   }, [searchParamsKey, refreshTick]);
+
+  useEffect(() => {
+    if (silentRefreshTick === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    const currentParams = new URLSearchParams(searchParamsKey);
+    const { hasAnyFilter, apiParams, validationError } = buildSearchRequestFromUrl(currentParams);
+    if (validationError) {
+      return;
+    }
+
+    const refreshQuietly = async () => {
+      try {
+        const data = hasAnyFilter
+          ? await apiClient.searchEvents(apiParams)
+          : await apiClient.listEvents();
+        if (!cancelled && Array.isArray(data)) {
+          setEvents(data);
+        }
+      } catch {
+        // Preserve optimistic seat state if silent background refresh fails transiently
+      }
+    };
+
+    void refreshQuietly();
+    return () => {
+      cancelled = true;
+    };
+  }, [silentRefreshTick, searchParamsKey]);
+
+  useEffect(() => {
+    const onSeatsChanged = () => {
+      setSilentRefreshTick((prev) => prev + 1);
+    };
+    window.addEventListener('stagepass:seats-updated', onSeatsChanged);
+    return () => {
+      window.removeEventListener('stagepass:seats-updated', onSeatsChanged);
+    };
+  }, []);
 
   const handleSearch = (_params: EventSearchParams, formValues: FilterFormValues) => {
     setSuccessMessage(null);
@@ -198,8 +240,8 @@ export function EventsDashboardPage() {
           : evt,
       ),
     );
-    setSelectedEvent(null);
     setSuccessMessage(`Confirmed booking for ${tickets} ticket${tickets === 1 ? '' : 's'}.`);
+    setSilentRefreshTick((prev) => prev + 1);
   };
 
   const hasActiveUrlFilters = searchParamsKey.length > 0;

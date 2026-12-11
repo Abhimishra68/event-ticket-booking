@@ -1,7 +1,8 @@
-import { X } from 'lucide-react';
+import { CheckCircle2, Minus, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError, apiClient } from '../api/client';
-import type { EventDto } from '../types/api';
+import type { BookingDto, EventDto } from '../types/api';
 import { formatEventDateTime, formatInr } from '../utils/format';
 
 interface BookModalProps {
@@ -14,11 +15,24 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
   const [ticketsText, setTicketsText] = useState('1');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmedBooking, setConfirmedBooking] = useState<BookingDto | null>(null);
 
   const parsedTickets = /^\d+$/.test(ticketsText.trim()) ? Number(ticketsText.trim()) : NaN;
   const isQuantityValid =
     Number.isInteger(parsedTickets) && parsedTickets >= 1 && parsedTickets <= event.seatsAvailable;
   const liveTotalPaise = isQuantityValid ? parsedTickets * event.ticketPricePaise : 0;
+
+  const canDecrement = Number.isInteger(parsedTickets) && parsedTickets > 1;
+  const canIncrement =
+    event.seatsAvailable >= 1 &&
+    (!Number.isInteger(parsedTickets) || parsedTickets < event.seatsAvailable);
+
+  const handleStep = (delta: number) => {
+    setErrorMessage(null);
+    const current = Number.isInteger(parsedTickets) ? parsedTickets : 1;
+    const next = Math.max(1, Math.min(event.seatsAvailable, current + delta));
+    setTicketsText(String(next));
+  };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -31,7 +45,8 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
 
     setIsSubmitting(true);
     try {
-      await apiClient.bookTickets(event.id, parsedTickets);
+      const booking = await apiClient.bookTickets(event.id, parsedTickets);
+      setConfirmedBooking(booking);
       onBooked(event.id, parsedTickets);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -55,7 +70,7 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 id="book-modal-title" className="text-xl font-bold text-slate-900">
-              Book Tickets
+              {confirmedBooking ? 'Booking Confirmed' : 'Book Tickets'}
             </h2>
             <p className="mt-1 text-sm text-slate-600">{event.name}</p>
           </div>
@@ -69,68 +84,152 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
           </button>
         </div>
 
-        <div className="mt-4 rounded-xl bg-slate-50 p-3.5 text-sm text-slate-600">
-          <p>
-            <span className="font-medium text-slate-800">Venue:</span> {event.venue}
-          </p>
-          <p className="mt-1">
-            <span className="font-medium text-slate-800">When:</span>{' '}
-            {formatEventDateTime(event.startsAt)}
-          </p>
-          <p className="mt-1">
-            <span className="font-medium text-slate-800">Unit price:</span>{' '}
-            {formatInr(event.ticketPricePaise)} · {event.seatsAvailable} seats available
-          </p>
-        </div>
+        {confirmedBooking ? (
+          <div className="mt-5 space-y-4">
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"
+            >
+              <CheckCircle2
+                className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="font-semibold">Booking Confirmed!</p>
+                <p className="mt-1 text-emerald-800">
+                  Reserved {confirmedBooking.tickets}{' '}
+                  {confirmedBooking.tickets === 1 ? 'ticket' : 'tickets'} for {event.name} (Total:{' '}
+                  {formatInr(confirmedBooking.totalPricePaise)}).
+                </p>
+              </div>
+            </div>
 
-        {errorMessage && (
-          <div
-            role="alert"
-            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700"
-          >
-            {errorMessage}
+            <div className="rounded-xl bg-slate-50 p-3.5 text-sm text-slate-600">
+              <p>
+                <span className="font-medium text-slate-800">Venue:</span> {event.venue}
+              </p>
+              <p className="mt-1">
+                <span className="font-medium text-slate-800">When:</span>{' '}
+                {formatEventDateTime(event.startsAt)}
+              </p>
+              <p className="mt-1">
+                <span className="font-medium text-slate-800">Status:</span>{' '}
+                {confirmedBooking.status}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <Link
+                to="/bookings"
+                onClick={onClose}
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                View My Bookings
+              </Link>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+              >
+                Done
+              </button>
+            </div>
           </div>
+        ) : (
+          <>
+            <div className="mt-4 rounded-xl bg-slate-50 p-3.5 text-sm text-slate-600">
+              <p>
+                <span className="font-medium text-slate-800">Venue:</span> {event.venue}
+              </p>
+              <p className="mt-1">
+                <span className="font-medium text-slate-800">When:</span>{' '}
+                {formatEventDateTime(event.startsAt)}
+              </p>
+              <p className="mt-1">
+                <span className="font-medium text-slate-800">Unit price:</span>{' '}
+                {formatInr(event.ticketPricePaise)} · {event.seatsAvailable} seats available
+              </p>
+            </div>
+
+            {errorMessage && (
+              <div
+                role="alert"
+                className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700"
+              >
+                {errorMessage}
+              </div>
+            )}
+
+            <form noValidate onSubmit={handleSubmit} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="book-tickets-qty"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Number of Tickets
+                </label>
+                <div className="mt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Decrease tickets"
+                    disabled={!canDecrement || isSubmitting}
+                    onClick={() => handleStep(-1)}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Minus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <input
+                    id="book-tickets-qty"
+                    type="number"
+                    min={1}
+                    max={event.seatsAvailable}
+                    step={1}
+                    value={ticketsText}
+                    onChange={(e) => setTicketsText(e.target.value)}
+                    className="block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-center text-sm font-semibold text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase tickets"
+                    disabled={!canIncrement || isSubmitting}
+                    onClick={() => handleStep(1)}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Choose 1 to {event.seatsAvailable} available{' '}
+                  {event.seatsAvailable === 1 ? 'seat' : 'seats'}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3">
+                <span className="text-sm font-medium text-indigo-900">Total Amount</span>
+                <span className="text-lg font-bold text-indigo-700">
+                  {formatInr(liveTotalPaise)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+                >
+                  {isSubmitting ? 'Confirming...' : 'Confirm Booking'}
+                </button>
+              </div>
+            </form>
+          </>
         )}
-
-        <form noValidate onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
-            <label htmlFor="book-tickets-qty" className="block text-sm font-medium text-slate-700">
-              Number of Tickets
-            </label>
-            <input
-              id="book-tickets-qty"
-              type="number"
-              min={1}
-              max={event.seatsAvailable}
-              step={1}
-              value={ticketsText}
-              onChange={(e) => setTicketsText(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900"
-            />
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3">
-            <span className="text-sm font-medium text-indigo-900">Total Amount</span>
-            <span className="text-lg font-bold text-indigo-700">{formatInr(liveTotalPaise)}</span>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
-            >
-              {isSubmitting ? 'Confirming...' : 'Confirm Booking'}
-            </button>
-          </div>
-        </form>
       </div>
     </div>
   );

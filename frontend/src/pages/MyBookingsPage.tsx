@@ -1,4 +1,4 @@
-import { Calendar, MapPin, Ticket } from 'lucide-react';
+import { AlertTriangle, Calendar, MapPin, Ticket, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, apiClient } from '../api/client';
@@ -10,14 +10,17 @@ export function MyBookingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [confirmingBooking, setConfirmingBooking] = useState<BookingWithEventDto | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   const loadBookings = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
       const data = await apiClient.listMyBookings();
-      setBookings(data);
+      if (Array.isArray(data)) {
+        setBookings(data);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMessage(err.message);
@@ -33,10 +36,15 @@ export function MyBookingsPage() {
     void loadBookings();
   }, [loadBookings]);
 
-  const handleCancel = async (bookingId: string) => {
+  const handleConfirmCancel = async () => {
+    if (!confirmingBooking) {
+      return;
+    }
+
+    const bookingId = confirmingBooking.id;
     setErrorMessage(null);
     setSuccessMessage(null);
-    setCancellingId(bookingId);
+    setIsCancelling(true);
 
     try {
       const cancelled = await apiClient.cancelBooking(bookingId);
@@ -47,15 +55,27 @@ export function MyBookingsPage() {
             : item,
         ),
       );
+      setConfirmingBooking(null);
       setSuccessMessage('Booking cancelled and tickets returned to availability.');
+      window.dispatchEvent(new CustomEvent('stagepass:seats-updated'));
+
+      try {
+        const refreshed = await apiClient.listMyBookings();
+        if (Array.isArray(refreshed)) {
+          setBookings(refreshed);
+        }
+      } catch {
+        // Keep locally updated cancelled state if background sync fails transiently
+      }
     } catch (err) {
+      setConfirmingBooking(null);
       if (err instanceof ApiError) {
         setErrorMessage(err.message);
       } else {
         setErrorMessage('Could not cancel this booking. Please try again.');
       }
     } finally {
-      setCancellingId(null);
+      setIsCancelling(false);
     }
   };
 
@@ -183,11 +203,11 @@ export function MyBookingsPage() {
                     {cancellable && (
                       <button
                         type="button"
-                        disabled={cancellingId === booking.id}
-                        onClick={() => void handleCancel(booking.id)}
+                        disabled={isCancelling && confirmingBooking?.id === booking.id}
+                        onClick={() => setConfirmingBooking(booking)}
                         className="rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
                       >
-                        {cancellingId === booking.id ? 'Cancelling...' : 'Cancel Booking'}
+                        Cancel Booking
                       </button>
                     )}
                   </div>
@@ -195,6 +215,66 @@ export function MyBookingsPage() {
               </article>
             );
           })}
+        </div>
+      )}
+
+      {confirmingBooking && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-50 text-rose-600">
+                  <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 id="cancel-dialog-title" className="text-lg font-bold text-slate-900">
+                    Cancel Booking?
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Cancel {confirmingBooking.tickets}{' '}
+                    {confirmingBooking.tickets === 1 ? 'ticket' : 'tickets'} for{' '}
+                    <span className="font-medium text-slate-900">
+                      {confirmingBooking.event.name}
+                    </span>
+                    ? Those seats will be returned to event availability immediately.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => setConfirmingBooking(null)}
+                aria-label="Close cancel confirmation"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => setConfirmingBooking(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Keep Booking
+              </button>
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => void handleConfirmCancel()}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-60"
+              >
+                {isCancelling ? 'Cancelling...' : 'Confirm Cancellation'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </main>
