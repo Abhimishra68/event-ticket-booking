@@ -9,9 +9,14 @@ export class BookingService {
   ) {}
 
   async bookTickets(userId: string, eventId: string, body: unknown): Promise<BookingRecord> {
-    void userId;
-    validateEventIdParam(eventId);
-    validateBookTicketsInput(body);
-    throw new Error('Not implemented');
+    const validEventId = validateEventIdParam(eventId);
+    const { tickets } = validateBookTicketsInput(body);
+
+    return this.bookingRepository.bookTicketsAtomically({
+      userId,
+      eventId: validEventId,
+      tickets,
+      now: this.now(),
+    });
   }
 }
