@@ -1,5 +1,11 @@
 import bcrypt from 'bcryptjs';
-import { ConflictError, ValidationError, type ErrorDetail } from '../errors/app-error';
+import jwt, { type SignOptions } from 'jsonwebtoken';
+import {
+  ConflictError,
+  UnauthorizedError,
+  ValidationError,
+  type ErrorDetail,
+} from '../errors/app-error';
 import type { UserRecord, UserRepository, UserRole } from '../repositories/user.repository';
 
 export interface RegisterInput {
@@ -34,6 +40,10 @@ export interface AuthServiceConfig {
 }
 
 const DEFAULT_BCRYPT_SALT_ROUNDS = 12;
+const DEFAULT_JWT_EXPIRES_IN = '1h';
+const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password';
+// Used when email is not found so response timing stays comparable to a real bcrypt check.
+const DUMMY_BCRYPT_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8l1Q6eH5zQ3c7qYqP9Z1M4k9mQe7W2';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function toPublicUser(user: UserRecord): PublicUserDto {
@@ -82,14 +92,36 @@ function validateRegisterInput(input: RegisterInput): {
   return { name, email, password };
 }
 
+function validateLoginInput(input: LoginInput): { email: string; password: string } {
+  const details: ErrorDetail[] = [];
+
+  const email = typeof input.email === 'string' ? normalizeEmail(input.email) : '';
+  if (!EMAIL_REGEX.test(email)) {
+    details.push({ field: 'email', message: 'A valid email address is required' });
+  }
+
+  const password = typeof input.password === 'string' ? input.password : '';
+  if (password.length === 0) {
+    details.push({ field: 'password', message: 'Password is required' });
+  }
+
+  if (details.length > 0) {
+    throw new ValidationError('Invalid login credentials format', details);
+  }
+
+  return { email, password };
+}
+
 export class AuthService {
   private readonly bcryptSaltRounds: number;
+  private readonly jwtExpiresIn: string;
 
   constructor(
     protected readonly userRepository: UserRepository,
     protected readonly config: AuthServiceConfig,
   ) {
     this.bcryptSaltRounds = config.bcryptSaltRounds ?? DEFAULT_BCRYPT_SALT_ROUNDS;
+    this.jwtExpiresIn = config.jwtExpiresIn ?? DEFAULT_JWT_EXPIRES_IN;
   }
 
   async register(input: RegisterInput): Promise<PublicUserDto> {
@@ -111,8 +143,30 @@ export class AuthService {
     return toPublicUser(created);
   }
 
-  async login(_input: LoginInput): Promise<LoginResult> {
-    void _input;
-    throw new Error('Not implemented');
+  async login(input: LoginInput): Promise<LoginResult> {
+    const { email, password } = validateLoginInput(input);
+    const user = await this.userRepository.findByEmail(email);
+
+    if (!user) {
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+      throw new UnauthorizedError(INVALID_CREDENTIALS_MESSAGE);
+    }
+
+    const passwordValid = await bcrypt.compare(password, user.passwordHash);
+    if (!passwordValid) {
+      throw new UnauthorizedError(INVALID_CREDENTIALS_MESSAGE);
+    }
+
+    const token = jwt.sign(
+      { sub: user.id, email: user.email, role: user.role },
+      this.config.jwtSecret,
+      { expiresIn: this.jwtExpiresIn as SignOptions['expiresIn'] },
+    );
+
+    return {
+      token,
+      expiresIn: this.jwtExpiresIn,
+      user: toPublicUser(user),
+    };
   }
 }
