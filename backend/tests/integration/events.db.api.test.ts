@@ -1,0 +1,344 @@
+import 'dotenv/config';
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import { createApp } from '../../src/app';
+import { disconnectPrisma, getPrismaClient } from '../../src/lib/prisma';
+
+const TEST_CODE_PREFIX = 'EVTTEST-';
+const TEST_EMAIL_DOMAIN = '@evttest.local';
+const FUTURE_DATE_ISO = '2027-08-20T18:00:00.000Z';
+const PAST_DATE_ISO = '2020-02-15T10:00:00.000Z';
+
+describe('Admin Events Real PostgreSQL Integration API', () => {
+  const prisma = getPrismaClient();
+  const jwtSecret = process.env.JWT_SECRET ?? 'dev-only-fallback-secret';
+  const app = createApp({
+    jwtSecret,
+    bcryptSaltRounds: 4,
+    enableRateLimit: false,
+  });
+
+  function signToken(id: string, email: string, role: 'USER' | 'ADMIN'): string {
+    return jwt.sign({ sub: id, email, role }, jwtSecret, { expiresIn: '1h' });
+  }
+
+  async function cleanupTestData() {
+    await prisma.booking.deleteMany({
+      where: {
+        OR: [
+          { event: { code: { startsWith: TEST_CODE_PREFIX } } },
+          { user: { email: { endsWith: TEST_EMAIL_DOMAIN } } },
+        ],
+      },
+    });
+    await prisma.event.deleteMany({
+      where: { code: { startsWith: TEST_CODE_PREFIX } },
+    });
+    await prisma.user.deleteMany({
+      where: { email: { endsWith: TEST_EMAIL_DOMAIN } },
+    });
+  }
+
+  beforeEach(async () => {
+    await cleanupTestData();
+  });
+
+  afterAll(async () => {
+    await cleanupTestData();
+    await disconnectPrisma();
+  });
+
+  it('returns 401 on POST, PUT, and DELETE /api/events when no token is provided', async () => {
+    const postRes = await request(app).post('/api/events').send({});
+    const putRes = await request(app)
+      .put('/api/events/11111111-1111-4111-8111-111111111111')
+      .send({});
+    const delRes = await request(app).delete('/api/events/11111111-1111-4111-8111-111111111111');
+
+    expect(postRes.status).toBe(401);
+    expect(putRes.status).toBe(401);
+    expect(delRes.status).toBe(401);
+  });
+
+  it('returns 403 on POST, PUT, and DELETE /api/events for a normal USER', async () => {
+    const userToken = signToken(
+      '11111111-1111-4111-8111-111111111111',
+      `user${TEST_EMAIL_DOMAIN}`,
+      'USER',
+    );
+
+    const postRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}FORBIDDEN`,
+        name: 'Blocked Event',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 100,
+      });
+
+    const putRes = await request(app)
+      .put('/api/events/11111111-1111-4111-8111-111111111111')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({});
+
+    const delRes = await request(app)
+      .delete('/api/events/11111111-1111-4111-8111-111111111111')
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(postRes.status).toBe(403);
+    expect(putRes.status).toBe(403);
+    expect(delRes.status).toBe(403);
+  });
+
+  it('allows ADMIN to create events with normalized code/category, rejects invalid input (400) and duplicate code (409)', async () => {
+    const adminToken = signToken(
+      '22222222-2222-4222-8222-222222222222',
+      `admin${TEST_EMAIL_DOMAIN}`,
+      'ADMIN',
+    );
+
+    const createRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `  ${TEST_CODE_PREFIX.toLowerCase()}rock-1  `,
+        name: '  Rock Night  ',
+        venue: '  Mumbai Dome  ',
+        category: 'concert',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 99900,
+        seatsAvailable: 150,
+      });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.code).toBe(`${TEST_CODE_PREFIX}ROCK-1`);
+    expect(createRes.body.category).toBe('CONCERT');
+    expect(createRes.body.ticketPricePaise).toBe(99900);
+    expect(createRes.body.seatsAvailable).toBe(150);
+
+    const dupRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}rock-1`,
+        name: 'Duplicate Rock Night',
+        venue: 'Pune',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 50,
+      });
+
+    expect(dupRes.status).toBe(409);
+    expect(dupRes.body.error.code).toBe('CONFLICT');
+
+    const badRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}BAD`,
+        name: 'Invalid Category & Price',
+        venue: 'Hall',
+        category: 'WORKSHOP',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 12.5,
+        seatsAvailable: -5,
+      });
+
+    expect(badRes.status).toBe(400);
+    expect(badRes.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('enforces DB unique constraint on concurrent duplicate event creation (one 201, one 409)', async () => {
+    const adminToken = signToken(
+      '22222222-2222-4222-8222-222222222222',
+      `admin${TEST_EMAIL_DOMAIN}`,
+      'ADMIN',
+    );
+
+    const payload = {
+      code: `${TEST_CODE_PREFIX}RACE-1`,
+      name: 'Concurrent Event',
+      venue: 'Stadium',
+      category: 'SPORTS',
+      startsAt: FUTURE_DATE_ISO,
+      ticketPricePaise: 45000,
+      seatsAvailable: 200,
+    };
+
+    const [resA, resB] = await Promise.all([
+      request(app).post('/api/events').set('Authorization', `Bearer ${adminToken}`).send(payload),
+      request(app).post('/api/events').set('Authorization', `Bearer ${adminToken}`).send(payload),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+  });
+
+  it('allows ADMIN to update event metadata and keep own code, allows past-event edits, rejects seatsAvailable (400) and code collisions (409)', async () => {
+    const adminToken = signToken(
+      '22222222-2222-4222-8222-222222222222',
+      `admin${TEST_EMAIL_DOMAIN}`,
+      'ADMIN',
+    );
+
+    const event1 = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}UPD-1`,
+        name: 'Original Name',
+        venue: 'Original Venue',
+        category: 'THEATRE',
+        startsAt: new Date(PAST_DATE_ISO),
+        ticketPricePaise: 30000,
+        seatsAvailable: 75,
+      },
+    });
+    await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}UPD-2`,
+        name: 'Other Event',
+        venue: 'Other Venue',
+        category: 'CONFERENCE',
+        startsAt: new Date(FUTURE_DATE_ISO),
+        ticketPricePaise: 50000,
+        seatsAvailable: 100,
+      },
+    });
+
+    const updateOwnRes = await request(app)
+      .put(`/api/events/${event1.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `  ${TEST_CODE_PREFIX.toLowerCase()}upd-1 `,
+        name: 'Updated Past Theatre',
+        venue: 'Grand Theatre',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+      });
+
+    expect(updateOwnRes.status).toBe(200);
+    expect(updateOwnRes.body.code).toBe(`${TEST_CODE_PREFIX}UPD-1`);
+    expect(updateOwnRes.body.name).toBe('Updated Past Theatre');
+    expect(updateOwnRes.body.seatsAvailable).toBe(75);
+
+    const collideRes = await request(app)
+      .put(`/api/events/${event1.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}UPD-2`,
+        name: 'Collision Attempt',
+        venue: 'Grand Theatre',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+      });
+    expect(collideRes.status).toBe(409);
+
+    const seatsMutationRes = await request(app)
+      .put(`/api/events/${event1.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}UPD-1`,
+        name: 'Seats Hack',
+        venue: 'Grand Theatre',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+        seatsAvailable: 500,
+      });
+    expect(seatsMutationRes.status).toBe(400);
+
+    const unchanged = await prisma.event.findUnique({ where: { id: event1.id } });
+    expect(unchanged?.seatsAvailable).toBe(75);
+
+    const invalidIdRes = await request(app)
+      .put('/api/events/not-a-uuid')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}UPD-1`,
+        name: 'Bad Id',
+        venue: 'Venue',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+      });
+    expect(invalidIdRes.status).toBe(400);
+
+    const notFoundRes = await request(app)
+      .put('/api/events/99999999-9999-4999-8999-999999999999')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}MISSING`,
+        name: 'Missing',
+        venue: 'Venue',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+      });
+    expect(notFoundRes.status).toBe(404);
+  });
+
+  it('soft-deletes an event and marks its CONFIRMED bookings CANCELLED in PostgreSQL while preserving history', async () => {
+    const adminToken = signToken(
+      '22222222-2222-4222-8222-222222222222',
+      `admin${TEST_EMAIL_DOMAIN}`,
+      'ADMIN',
+    );
+
+    const user = await prisma.user.create({
+      data: {
+        name: 'Booking Holder',
+        email: `holder${TEST_EMAIL_DOMAIN}`,
+        passwordHash: 'hashed-for-test',
+        role: 'USER',
+      },
+    });
+    const event = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}DEL-DB`,
+        name: 'Soft Delete Target',
+        venue: 'Delhi Arena',
+        category: 'CONFERENCE',
+        startsAt: new Date(FUTURE_DATE_ISO),
+        ticketPricePaise: 60000,
+        seatsAvailable: 90,
+      },
+    });
+    const booking = await prisma.booking.create({
+      data: {
+        userId: user.id,
+        eventId: event.id,
+        tickets: 2,
+        unitPricePaise: 60000,
+        totalPricePaise: 120000,
+        status: 'CONFIRMED',
+      },
+    });
+
+    const delRes = await request(app)
+      .delete(`/api/events/${event.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.eventId).toBe(event.id);
+    expect(delRes.body.cancelledBookingsCount).toBe(1);
+
+    const deletedEvent = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(deletedEvent?.deletedAt).not.toBeNull();
+
+    const cancelledBooking = await prisma.booking.findUnique({ where: { id: booking.id } });
+    expect(cancelledBooking).not.toBeNull();
+    expect(cancelledBooking?.status).toBe('CANCELLED');
+    expect(cancelledBooking?.cancelledAt).not.toBeNull();
+
+    const secondDelRes = await request(app)
+      .delete(`/api/events/${event.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(secondDelRes.status).toBe(404);
+  });
+});
