@@ -1,3 +1,4 @@
+import { Prisma, type Booking as PrismaBookingModel } from '@prisma/client';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors/app-error';
 import { getPrismaClient } from '../lib/prisma';
 import { MAX_PG_INT } from '../validators/zod-utils';
@@ -22,6 +23,27 @@ interface CancelledBookingRow {
   cancelled_at: Date | null;
 }
 
+function toBookingRecord(row: PrismaBookingModel): BookingRecord {
+  return {
+    id: row.id,
+    userId: row.userId,
+    eventId: row.eventId,
+    tickets: row.tickets,
+    unitPricePaise: row.unitPricePaise,
+    totalPricePaise: row.totalPricePaise,
+    status: row.status,
+    bookedAt: row.bookedAt,
+    cancelledAt: row.cancelledAt,
+  };
+}
+
+function assertIdempotentMatch(row: PrismaBookingModel, input: BookTicketsInput): BookingRecord {
+  if (row.eventId !== input.eventId || row.tickets !== input.tickets) {
+    throw new ConflictError('Idempotency-Key cannot be reused with different booking details');
+  }
+  return toBookingRecord(row);
+}
+
 /**
  * PostgreSQL-backed BookingRepository using atomic conditional updates inside transactions.
  */
@@ -29,52 +51,90 @@ export class PrismaBookingRepository implements BookingRepository {
   async bookTicketsAtomically(input: BookTicketsInput): Promise<BookingRecord> {
     const prisma = getPrismaClient();
 
-    return prisma.$transaction(
-      async (tx) => {
-        const updatedRows = await tx.$queryRaw<Array<{ ticket_price_paise: number }>>`
-          UPDATE events
-          SET seats_available = seats_available - ${input.tickets},
-              updated_at = ${input.now}
-          WHERE id = ${input.eventId}::uuid
-            AND deleted_at IS NULL
-            AND starts_at > ${input.now}
-            AND seats_available >= ${input.tickets}
-          RETURNING ticket_price_paise
-        `;
-
-        const updatedRow = updatedRows[0];
-        if (!updatedRow) {
-          const event = await tx.event.findUnique({ where: { id: input.eventId } });
-          if (!event || event.deletedAt !== null) {
-            throw new NotFoundError('Event not found');
-          }
-          if (event.startsAt.getTime() <= input.now.getTime()) {
-            throw new ConflictError('Cannot book tickets for an event that has already started');
-          }
-          throw new ConflictError('Not enough seats available for this event');
-        }
-
-        const unitPricePaise = updatedRow.ticket_price_paise;
-        const totalPricePaise = unitPricePaise * input.tickets;
-
-        if (!Number.isSafeInteger(totalPricePaise) || totalPricePaise > MAX_PG_INT) {
-          throw new ValidationError('Total booking price exceeds maximum supported amount');
-        }
-
-        return tx.booking.create({
-          data: {
+    if (input.idempotencyKey) {
+      const existing = await prisma.booking.findUnique({
+        where: {
+          userId_idempotencyKey: {
             userId: input.userId,
-            eventId: input.eventId,
-            tickets: input.tickets,
-            unitPricePaise,
-            totalPricePaise,
-            bookedAt: input.now,
-            status: 'CONFIRMED',
+            idempotencyKey: input.idempotencyKey,
+          },
+        },
+      });
+      if (existing) {
+        return assertIdempotentMatch(existing, input);
+      }
+    }
+
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const updatedRows = await tx.$queryRaw<Array<{ ticket_price_paise: number }>>`
+            UPDATE events
+            SET seats_available = seats_available - ${input.tickets},
+                updated_at = ${input.now}
+            WHERE id = ${input.eventId}::uuid
+              AND deleted_at IS NULL
+              AND starts_at > ${input.now}
+              AND seats_available >= ${input.tickets}
+            RETURNING ticket_price_paise
+          `;
+
+          const updatedRow = updatedRows[0];
+          if (!updatedRow) {
+            const event = await tx.event.findUnique({ where: { id: input.eventId } });
+            if (!event || event.deletedAt !== null) {
+              throw new NotFoundError('Event not found');
+            }
+            if (event.startsAt.getTime() <= input.now.getTime()) {
+              throw new ConflictError('Cannot book tickets for an event that has already started');
+            }
+            throw new ConflictError('Not enough seats available for this event');
+          }
+
+          const unitPricePaise = updatedRow.ticket_price_paise;
+          const totalPricePaise = unitPricePaise * input.tickets;
+
+          if (!Number.isSafeInteger(totalPricePaise) || totalPricePaise > MAX_PG_INT) {
+            throw new ValidationError('Total booking price exceeds maximum supported amount');
+          }
+
+          const created = await tx.booking.create({
+            data: {
+              userId: input.userId,
+              eventId: input.eventId,
+              tickets: input.tickets,
+              unitPricePaise,
+              totalPricePaise,
+              bookedAt: input.now,
+              status: 'CONFIRMED',
+              ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+            },
+          });
+
+          return toBookingRecord(created);
+        },
+        { maxWait: 15000, timeout: 15000 },
+      );
+    } catch (error) {
+      if (
+        input.idempotencyKey &&
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const existing = await prisma.booking.findUnique({
+          where: {
+            userId_idempotencyKey: {
+              userId: input.userId,
+              idempotencyKey: input.idempotencyKey,
+            },
           },
         });
-      },
-      { maxWait: 15000, timeout: 15000 },
-    );
+        if (existing) {
+          return assertIdempotentMatch(existing, input);
+        }
+      }
+      throw error;
+    }
   }
 
   async cancelBookingAtomically(input: CancelBookingInput): Promise<BookingRecord> {
@@ -152,12 +212,13 @@ export class PrismaBookingRepository implements BookingRepository {
 
   async findById(id: string): Promise<BookingRecord | null> {
     const prisma = getPrismaClient();
-    return prisma.booking.findUnique({ where: { id } });
+    const row = await prisma.booking.findUnique({ where: { id } });
+    return row ? toBookingRecord(row) : null;
   }
 
   async findByUserId(userId: string): Promise<BookingWithEventRecord[]> {
     const prisma = getPrismaClient();
-    return prisma.booking.findMany({
+    const rows = await prisma.booking.findMany({
       where: { userId },
       include: {
         event: {
@@ -174,5 +235,9 @@ export class PrismaBookingRepository implements BookingRepository {
       },
       orderBy: [{ bookedAt: 'desc' }, { id: 'desc' }],
     });
+    return rows.map((row) => ({
+      ...toBookingRecord(row),
+      event: row.event,
+    }));
   }
 }

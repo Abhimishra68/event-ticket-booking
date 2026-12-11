@@ -20,10 +20,25 @@ import type { InMemoryEventRepository } from './in-memory-event.repository';
  */
 export class InMemoryBookingRepository implements BookingRepository {
   private readonly bookings = new Map<string, BookingRecord>();
+  private readonly idempotencyIndex = new Map<string, { eventId: string; tickets: number; bookingId: string }>();
 
   constructor(private readonly eventRepository: InMemoryEventRepository) {}
 
   async bookTicketsAtomically(input: BookTicketsInput): Promise<BookingRecord> {
+    if (input.idempotencyKey) {
+      const cacheKey = `${input.userId}:${input.idempotencyKey}`;
+      const existingEntry = this.idempotencyIndex.get(cacheKey);
+      if (existingEntry) {
+        if (existingEntry.eventId !== input.eventId || existingEntry.tickets !== input.tickets) {
+          throw new ConflictError('Idempotency-Key cannot be reused with different booking details');
+        }
+        const existingBooking = this.bookings.get(existingEntry.bookingId);
+        if (existingBooking) {
+          return { ...existingBooking };
+        }
+      }
+    }
+
     const event = this.eventRepository.getMutableEventForTest(input.eventId);
     if (!event || event.deletedAt !== null) {
       throw new NotFoundError('Event not found');
@@ -58,6 +73,13 @@ export class InMemoryBookingRepository implements BookingRepository {
     };
 
     this.bookings.set(record.id, record);
+    if (input.idempotencyKey) {
+      this.idempotencyIndex.set(`${input.userId}:${input.idempotencyKey}`, {
+        eventId: input.eventId,
+        tickets: input.tickets,
+        bookingId: record.id,
+      });
+    }
     return { ...record };
   }
 

@@ -26,6 +26,7 @@ export interface BookTicketsInput {
   eventId: string;
   tickets: number;
   now: Date;
+  idempotencyKey?: string;
 }
 
 export interface CancelBookingInput {

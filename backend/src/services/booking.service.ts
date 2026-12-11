@@ -3,7 +3,11 @@ import type {
   BookingRepository,
   BookingWithEventRecord,
 } from '../repositories/booking.repository';
-import { validateBookTicketsInput, validateBookingIdParam } from '../validators/booking.validator';
+import {
+  validateBookingIdParam,
+  validateBookTicketsInput,
+  validateIdempotencyKeyHeader,
+} from '../validators/booking.validator';
 import { validateEventIdParam } from '../validators/event.validator';
 
 export class BookingService {
@@ -16,15 +20,22 @@ export class BookingService {
     return this.bookingRepository.findByUserId(userId);
   }
 
-  async bookTickets(userId: string, eventId: string, body: unknown): Promise<BookingRecord> {
+  async bookTickets(
+    userId: string,
+    eventId: string,
+    body: unknown,
+    rawIdempotencyKey?: unknown,
+  ): Promise<BookingRecord> {
     const validEventId = validateEventIdParam(eventId);
     const { tickets } = validateBookTicketsInput(body);
+    const idempotencyKey = validateIdempotencyKeyHeader(rawIdempotencyKey);
 
     return this.bookingRepository.bookTicketsAtomically({
       userId,
       eventId: validEventId,
       tickets,
       now: this.now(),
+      idempotencyKey,
     });
   }
 

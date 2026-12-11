@@ -23,6 +23,23 @@ export function validateBookingIdParam(id: unknown): string {
   return result.data;
 }
 
+const idempotencyKeySchema = z
+  .string({ invalid_type_error: 'Idempotency-Key header must be a string' })
+  .trim()
+  .min(1, 'Idempotency-Key header must not be empty')
+  .max(128, 'Idempotency-Key header must be at most 128 characters');
+
+export function validateIdempotencyKeyHeader(raw: unknown): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const result = idempotencyKeySchema.safeParse(raw);
+  if (!result.success) {
+    throw new ValidationError('Invalid Idempotency-Key header', mapZodDetails(result.error));
+  }
+  return result.data;
+}
+
 export function validateBookTicketsInput(input: unknown): { tickets: number } {
   const result = bookTicketsSchema.safeParse(input);
   if (!result.success) {

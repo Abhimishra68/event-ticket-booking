@@ -545,7 +545,17 @@ export const openApiSpec = {
         tags: ['Bookings'],
         summary: 'Book tickets atomically with price snapshot (concurrency-safe, ADR-007)',
         security: [{ bearerAuth: [] }],
-        parameters: [eventIdParam],
+        parameters: [
+          eventIdParam,
+          {
+            name: 'Idempotency-Key',
+            in: 'header',
+            required: false,
+            schema: { type: 'string', minLength: 1, maxLength: 128 },
+            description:
+              'Optional client-generated idempotency key to prevent duplicate bookings on network retries or double-clicks',
+          },
+        ],
         requestBody: {
           required: true,
           content: {

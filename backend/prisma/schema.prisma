@@ -67,12 +67,14 @@ model Booking {
   unitPricePaise  Int           @map("unit_price_paise")
   totalPricePaise Int           @map("total_price_paise")
   status          BookingStatus @default(CONFIRMED)
+  idempotencyKey  String?       @map("idempotency_key") @db.VarChar(128)
   bookedAt        DateTime      @default(now()) @map("booked_at") @db.Timestamptz(3)
   cancelledAt     DateTime?     @map("cancelled_at") @db.Timestamptz(3)
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Restrict)
   event Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
 
+  @@unique([userId, idempotencyKey])
   @@index([userId, bookedAt])
   @@index([eventId, status])
   @@map("bookings")
