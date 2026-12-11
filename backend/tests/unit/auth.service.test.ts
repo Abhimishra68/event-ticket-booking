@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
-import { ConflictError, ValidationError } from '../../src/errors/app-error';
+import jwt from 'jsonwebtoken';
+import { ConflictError, UnauthorizedError, ValidationError } from '../../src/errors/app-error';
 import { AuthService } from '../../src/services/auth.service';
 import { InMemoryUserRepository } from '../fakes/in-memory-user.repository';
 
@@ -123,6 +124,65 @@ describe('AuthService', () => {
         statusCode: 400,
         details: expect.arrayContaining([expect.objectContaining({ message: expect.any(String) })]),
       });
+    });
+  });
+
+  describe('login', () => {
+    it('returns a short-lived signed JWT and public user DTO on valid credentials', async () => {
+      const { authService } = createAuthService();
+      const created = await authService.register({
+        name: 'Alice',
+        email: 'alice@example.com',
+        password: 'Password123',
+      });
+
+      const result = await authService.login({
+        email: '  ALICE@Example.com ',
+        password: 'Password123',
+      });
+
+      expect(result.expiresIn).toBe('1h');
+      expect(result.user).toEqual(created);
+      expect('passwordHash' in result.user).toBe(false);
+
+      const decoded = jwt.verify(result.token, TEST_JWT_SECRET) as jwt.JwtPayload;
+      expect(decoded.sub).toBe(created.id);
+      expect(decoded.email).toBe('alice@example.com');
+      expect(decoded.role).toBe('USER');
+      expect(typeof decoded.exp).toBe('number');
+      expect(typeof decoded.iat).toBe('number');
+      expect(decoded.exp! - decoded.iat!).toBe(3600);
+    });
+
+    it('returns the exact same 401 error message for unknown email and wrong password', async () => {
+      const { authService } = createAuthService();
+      await authService.register({
+        name: 'Alice',
+        email: 'alice@example.com',
+        password: 'Password123',
+      });
+
+      let unknownEmailError: unknown;
+      try {
+        await authService.login({ email: 'nobody@example.com', password: 'Password123' });
+      } catch (err) {
+        unknownEmailError = err;
+      }
+
+      let wrongPasswordError: unknown;
+      try {
+        await authService.login({ email: 'alice@example.com', password: 'WrongPassword1' });
+      } catch (err) {
+        wrongPasswordError = err;
+      }
+
+      expect(unknownEmailError).toBeInstanceOf(UnauthorizedError);
+      expect(wrongPasswordError).toBeInstanceOf(UnauthorizedError);
+      expect((unknownEmailError as UnauthorizedError).statusCode).toBe(401);
+      expect((wrongPasswordError as UnauthorizedError).statusCode).toBe(401);
+      expect((unknownEmailError as UnauthorizedError).message).toBe(
+        (wrongPasswordError as UnauthorizedError).message,
+      );
     });
   });
 });
