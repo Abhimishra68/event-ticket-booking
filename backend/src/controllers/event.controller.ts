@@ -1,8 +1,33 @@
 import type { NextFunction, Request, Response } from 'express';
+import { UnauthorizedError } from '../errors/app-error';
 import type { EventService } from '../services/event.service';
 
 export class EventController {
   constructor(private readonly eventService: EventService) {}
+
+  list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+      const events = await this.eventService.listEvents(
+        req.query as Record<string, unknown>,
+        req.user.role,
+      );
+      res.status(200).json(events);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  search = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const events = await this.eventService.searchEvents(req.query as Record<string, unknown>);
+      res.status(200).json(events);
+    } catch (error) {
+      next(error);
+    }
+  };
 
   create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {

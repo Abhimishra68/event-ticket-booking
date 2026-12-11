@@ -9,6 +9,8 @@ export function createEventRouter(
   const router = Router();
   const requireAdmin = requireRole('ADMIN');
 
+  router.get('/', authenticate, eventController.list);
+  router.get('/search', authenticate, eventController.search);
   router.post('/', authenticate, requireAdmin, eventController.create);
   router.put('/:id', authenticate, requireAdmin, eventController.update);
   router.delete('/:id', authenticate, requireAdmin, eventController.remove);

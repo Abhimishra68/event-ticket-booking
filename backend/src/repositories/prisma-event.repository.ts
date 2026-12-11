@@ -24,16 +24,47 @@ export class PrismaEventRepository implements EventRepository {
     return prisma.event.findUnique({ where: { code } });
   }
 
-  async findUpcoming(_now: Date, _options?: { includePast?: boolean }): Promise<EventRecord[]> {
-    void _now;
-    void _options;
-    throw new Error('Not implemented');
+  async findUpcoming(now: Date, options: { includePast?: boolean } = {}): Promise<EventRecord[]> {
+    const prisma = getPrismaClient();
+    return prisma.event.findMany({
+      where: {
+        deletedAt: null,
+        ...(options.includePast ? {} : { startsAt: { gt: now } }),
+      },
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
   }
 
-  async searchUpcoming(_now: Date, _filter: EventSearchFilter): Promise<EventRecord[]> {
-    void _now;
-    void _filter;
-    throw new Error('Not implemented');
+  async searchUpcoming(now: Date, filter: EventSearchFilter): Promise<EventRecord[]> {
+    const prisma = getPrismaClient();
+    const conditions: Prisma.EventWhereInput[] = [{ deletedAt: null }, { startsAt: { gt: now } }];
+
+    if (filter.name) {
+      conditions.push({ name: { contains: filter.name, mode: 'insensitive' } });
+    }
+    if (filter.venue) {
+      conditions.push({ venue: { contains: filter.venue, mode: 'insensitive' } });
+    }
+    if (filter.category) {
+      conditions.push({ category: filter.category });
+    }
+    if (filter.from) {
+      conditions.push({ startsAt: { gte: filter.from } });
+    }
+    if (filter.to) {
+      conditions.push({ startsAt: { lte: filter.to } });
+    }
+    if (filter.minPricePaise !== undefined) {
+      conditions.push({ ticketPricePaise: { gte: filter.minPricePaise } });
+    }
+    if (filter.maxPricePaise !== undefined) {
+      conditions.push({ ticketPricePaise: { lte: filter.maxPricePaise } });
+    }
+
+    return prisma.event.findMany({
+      where: { AND: conditions },
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
   }
 
   async create(input: CreateEventRecordInput): Promise<EventRecord> {
