@@ -84,7 +84,7 @@ export function createApp(deps: AppDependencies = {}): Express {
   const authenticate = createAuthenticateMiddleware(jwtSecret);
   const allowedOrigins = corsOrigin
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter((origin) => origin.length > 0 && origin !== '*');
 
   if (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {

@@ -271,4 +271,19 @@ describe('Security, Headers, CORS, and Rate Limiting API', () => {
     expect(cancelGet.status).toBe(405);
     expect(cancelGet.body.error.code).toBe('METHOD_NOT_ALLOWED');
   });
+
+  it('normalizes trailing slashes on configured CORS_ORIGIN entries for production deployments', async () => {
+    const originalCors = process.env.CORS_ORIGIN;
+    process.env.CORS_ORIGIN = 'https://stagepass.vercel.app/, http://localhost:5173/';
+    try {
+      const app = createSecurityTestApp(false);
+      const res = await request(app)
+        .get('/api/health')
+        .set('Origin', 'https://stagepass.vercel.app');
+      expect(res.status).toBe(200);
+      expect(res.headers['access-control-allow-origin']).toBe('https://stagepass.vercel.app');
+    } finally {
+      process.env.CORS_ORIGIN = originalCors;
+    }
+  });
 });
