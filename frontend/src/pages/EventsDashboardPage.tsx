@@ -1,3 +1,4 @@
+import { RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ApiError, apiClient } from '../api/client';
@@ -232,6 +233,10 @@ export function EventsDashboardPage() {
     setSearchParams({});
   };
 
+  const handleRetry = () => {
+    setRefreshTick((prev) => prev + 1);
+  };
+
   const handleBooked = (eventId: string, tickets: number) => {
     setEvents((prev) =>
       prev.map((evt) =>
@@ -247,7 +252,11 @@ export function EventsDashboardPage() {
   const hasActiveUrlFilters = searchParamsKey.length > 0;
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8"
+    >
       <div>
         <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">Upcoming Events</h1>
         <p className="mt-1 text-sm text-slate-600">
@@ -274,9 +283,17 @@ export function EventsDashboardPage() {
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+          className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 sm:flex-row sm:items-center sm:justify-between"
         >
-          {errorMessage}
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+          >
+            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </button>
         </div>
       )}
 
@@ -310,12 +327,12 @@ export function EventsDashboardPage() {
             </div>
           ))}
         </div>
-      ) : events.length === 0 ? (
+      ) : !errorMessage && events.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-          <p className="text-base font-medium text-slate-700">
+          <p className="text-base font-medium text-slate-800">
             No upcoming events match your search.
           </p>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-slate-600">
             Try clearing some filters or check back later for newly listed shows.
           </p>
           {hasActiveUrlFilters && (
@@ -328,13 +345,13 @@ export function EventsDashboardPage() {
             </button>
           )}
         </div>
-      ) : (
+      ) : events.length > 0 ? (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
           {events.map((event) => (
             <EventCard key={event.id} event={event} onBookClick={setSelectedEvent} />
           ))}
         </div>
-      )}
+      ) : null}
 
       {selectedEvent && (
         <BookModal

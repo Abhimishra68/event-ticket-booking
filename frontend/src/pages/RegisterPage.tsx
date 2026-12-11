@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/toast-context';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PASSWORD_LETTER_REGEX = /[A-Za-z]/;
@@ -10,6 +11,7 @@ const PASSWORD_DIGIT_REGEX = /\d/;
 
 export function RegisterPage() {
   const { isAuthenticated, register } = useAuth();
+  const toast = useToast();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -48,22 +50,28 @@ export function RegisterPage() {
 
     setIsSubmitting(true);
     try {
-      await register(trimmedName, normalizedEmail, password);
+      const created = await register(trimmedName, normalizedEmail, password);
+      toast.success(`Account created! Welcome, ${created.name}.`);
       navigate('/', { replace: true });
     } catch (err) {
-      if (err instanceof ApiError) {
-        setErrorMessage(err.message);
-      } else {
-        setErrorMessage('Unable to create account right now. Please try again.');
-      }
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to create account right now. Please try again.';
+      setErrorMessage(message);
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-indigo-50/40 to-slate-100 px-4 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-indigo-50/40 to-slate-100 px-4 py-8 sm:py-12"
+    >
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-600 text-white shadow-sm">
             <Ticket className="h-6 w-6" aria-hidden="true" />
@@ -83,7 +91,7 @@ export function RegisterPage() {
           </div>
         )}
 
-        <form noValidate onSubmit={handleSubmit} className="space-y-4">
+        <form noValidate onSubmit={handleSubmit} aria-busy={isSubmitting} className="space-y-4">
           <div>
             <label htmlFor="register-name" className="block text-sm font-medium text-slate-700">
               Full Name
@@ -95,7 +103,7 @@ export function RegisterPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Alice Sharma"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
+              className="mt-1 block w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500"
             />
           </div>
 
@@ -110,7 +118,7 @@ export function RegisterPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="alice@example.com"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
+              className="mt-1 block w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500"
             />
           </div>
 
@@ -125,7 +133,7 @@ export function RegisterPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 8 chars with letter & number"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
+              className="mt-1 block w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500"
             />
           </div>
 
@@ -140,7 +148,7 @@ export function RegisterPage() {
 
         <p className="mt-6 text-center text-sm text-slate-600">
           Already registered?{' '}
-          <Link to="/login" className="font-semibold text-indigo-600 hover:text-indigo-500">
+          <Link to="/login" className="font-semibold text-indigo-700 hover:text-indigo-600">
             Sign in
           </Link>
         </p>

@@ -2,6 +2,8 @@ import { CheckCircle2, Minus, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, apiClient } from '../api/client';
+import { useToast } from '../context/toast-context';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { BookingDto, EventDto } from '../types/api';
 import { formatEventDateTime, formatInr } from '../utils/format';
 
@@ -12,10 +14,13 @@ interface BookModalProps {
 }
 
 export function BookModal({ event, onClose, onBooked }: BookModalProps) {
+  const toast = useToast();
   const [ticketsText, setTicketsText] = useState('1');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<BookingDto | null>(null);
+
+  useEscapeKey(!isSubmitting, onClose);
 
   const parsedTickets = /^\d+$/.test(ticketsText.trim()) ? Number(ticketsText.trim()) : NaN;
   const isQuantityValid =
@@ -48,12 +53,14 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
       const booking = await apiClient.bookTickets(event.id, parsedTickets);
       setConfirmedBooking(booking);
       onBooked(event.id, parsedTickets);
+      toast.success(
+        `Confirmed ${booking.tickets} ${booking.tickets === 1 ? 'ticket' : 'tickets'} for ${event.name}.`,
+      );
     } catch (err) {
-      if (err instanceof ApiError) {
-        setErrorMessage(err.message);
-      } else {
-        setErrorMessage('Could not complete booking. Please try again.');
-      }
+      const message =
+        err instanceof ApiError ? err.message : 'Could not complete booking. Please try again.';
+      setErrorMessage(message);
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
@@ -64,21 +71,22 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="book-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <h2 id="book-modal-title" className="text-xl font-bold text-slate-900">
               {confirmedBooking ? 'Booking Confirmed' : 'Book Tickets'}
             </h2>
-            <p className="mt-1 text-sm text-slate-600">{event.name}</p>
+            <p className="mt-1 break-words text-sm text-slate-600">{event.name}</p>
           </div>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
             aria-label="Close booking dialog"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -94,9 +102,9 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
                 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600"
                 aria-hidden="true"
               />
-              <div>
+              <div className="min-w-0">
                 <p className="font-semibold">Booking Confirmed!</p>
-                <p className="mt-1 text-emerald-800">
+                <p className="mt-1 break-words text-emerald-800">
                   Reserved {confirmedBooking.tickets}{' '}
                   {confirmedBooking.tickets === 1 ? 'ticket' : 'tickets'} for {event.name} (Total:{' '}
                   {formatInr(confirmedBooking.totalPricePaise)}).
@@ -104,16 +112,16 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
               </div>
             </div>
 
-            <div className="rounded-xl bg-slate-50 p-3.5 text-sm text-slate-600">
-              <p>
-                <span className="font-medium text-slate-800">Venue:</span> {event.venue}
+            <div className="rounded-xl bg-slate-50 p-3.5 text-sm text-slate-700">
+              <p className="break-words">
+                <span className="font-medium text-slate-900">Venue:</span> {event.venue}
               </p>
               <p className="mt-1">
-                <span className="font-medium text-slate-800">When:</span>{' '}
+                <span className="font-medium text-slate-900">When:</span>{' '}
                 {formatEventDateTime(event.startsAt)}
               </p>
               <p className="mt-1">
-                <span className="font-medium text-slate-800">Status:</span>{' '}
+                <span className="font-medium text-slate-900">Status:</span>{' '}
                 {confirmedBooking.status}
               </p>
             </div>
@@ -137,16 +145,16 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
           </div>
         ) : (
           <>
-            <div className="mt-4 rounded-xl bg-slate-50 p-3.5 text-sm text-slate-600">
-              <p>
-                <span className="font-medium text-slate-800">Venue:</span> {event.venue}
+            <div className="mt-4 rounded-xl bg-slate-50 p-3.5 text-sm text-slate-700">
+              <p className="break-words">
+                <span className="font-medium text-slate-900">Venue:</span> {event.venue}
               </p>
               <p className="mt-1">
-                <span className="font-medium text-slate-800">When:</span>{' '}
+                <span className="font-medium text-slate-900">When:</span>{' '}
                 {formatEventDateTime(event.startsAt)}
               </p>
               <p className="mt-1">
-                <span className="font-medium text-slate-800">Unit price:</span>{' '}
+                <span className="font-medium text-slate-900">Unit price:</span>{' '}
                 {formatInr(event.ticketPricePaise)} · {event.seatsAvailable} seats available
               </p>
             </div>
@@ -160,7 +168,12 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
               </div>
             )}
 
-            <form noValidate onSubmit={handleSubmit} className="mt-5 space-y-4">
+            <form
+              noValidate
+              onSubmit={handleSubmit}
+              aria-busy={isSubmitting}
+              className="mt-5 space-y-4"
+            >
               <div>
                 <label
                   htmlFor="book-tickets-qty"
@@ -174,7 +187,7 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
                     aria-label="Decrease tickets"
                     disabled={!canDecrement || isSubmitting}
                     onClick={() => handleStep(-1)}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Minus className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -186,19 +199,19 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
                     step={1}
                     value={ticketsText}
                     onChange={(e) => setTicketsText(e.target.value)}
-                    className="block w-full rounded-lg border border-slate-300 px-3.5 py-2 text-center text-sm font-semibold text-slate-900"
+                    className="block min-w-0 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-center text-sm font-semibold text-slate-900"
                   />
                   <button
                     type="button"
                     aria-label="Increase tickets"
                     disabled={!canIncrement || isSubmitting}
                     onClick={() => handleStep(1)}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-600">
                   Choose 1 to {event.seatsAvailable} available{' '}
                   {event.seatsAvailable === 1 ? 'seat' : 'seats'}
                 </p>
@@ -214,8 +227,9 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={onClose}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                 >
                   Cancel
                 </button>

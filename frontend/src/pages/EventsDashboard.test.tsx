@@ -102,7 +102,7 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     });
     vi.mocked(apiClient.listEvents).mockReturnValueOnce(pendingPromise);
 
-    renderDashboard();
+    const firstRender = renderDashboard();
     expect(screen.getByLabelText(/loading upcoming events/i)).toBeInTheDocument();
 
     resolveFirstFetch!(UPCOMING_EVENTS);
@@ -118,10 +118,12 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     expect(bookButtons[0]).toBeEnabled();
     expect(bookButtons[1]).toBeDisabled();
     expect(screen.getByText(/sold out/i)).toBeInTheDocument();
+    firstRender.unmount();
 
     vi.mocked(apiClient.listEvents).mockResolvedValueOnce([]);
-    renderDashboard();
+    const emptyRender = renderDashboard();
     expect(await screen.findByText(/no upcoming events match/i)).toBeInTheDocument();
+    emptyRender.unmount();
 
     vi.mocked(apiClient.listEvents).mockRejectedValueOnce(
       new ApiError(500, 'INTERNAL_ERROR', 'Failed to load events'),

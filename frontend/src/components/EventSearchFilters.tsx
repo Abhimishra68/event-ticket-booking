@@ -132,7 +132,7 @@ export function EventSearchFilters({
   return (
     <section
       aria-label="Search and filter upcoming events"
-      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
     >
       {validationError && (
         <div
@@ -145,7 +145,7 @@ export function EventSearchFilters({
 
       <form noValidate onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
+          <div className="min-w-0">
             <label htmlFor="filter-name" className="block text-xs font-medium text-slate-700">
               Event Name
             </label>
@@ -155,11 +155,11 @@ export function EventSearchFilters({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Rock, Summit"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500"
             />
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label htmlFor="filter-venue" className="block text-xs font-medium text-slate-700">
               Venue
             </label>
@@ -169,11 +169,11 @@ export function EventSearchFilters({
               value={venue}
               onChange={(e) => setVenue(e.target.value)}
               placeholder="e.g. Stadium, Mumbai"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500"
             />
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label htmlFor="filter-category" className="block text-xs font-medium text-slate-700">
               Category
             </label>
@@ -192,11 +192,11 @@ export function EventSearchFilters({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
+          <div className="grid min-w-0 grid-cols-2 gap-2">
+            <div className="min-w-0">
               <label
                 htmlFor="filter-min-price"
-                className="block text-xs font-medium text-slate-700"
+                className="block truncate text-xs font-medium text-slate-700"
               >
                 Min Price (₹)
               </label>
@@ -207,13 +207,13 @@ export function EventSearchFilters({
                 value={minPriceText}
                 onChange={(e) => setMinPriceText(e.target.value)}
                 placeholder="0"
-                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="filter-max-price"
-                className="block text-xs font-medium text-slate-700"
+                className="block truncate text-xs font-medium text-slate-700"
               >
                 Max Price (₹)
               </label>
@@ -224,7 +224,7 @@ export function EventSearchFilters({
                 value={maxPriceText}
                 onChange={(e) => setMaxPriceText(e.target.value)}
                 placeholder="5000"
-                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500"
               />
             </div>
           </div>
@@ -232,7 +232,7 @@ export function EventSearchFilters({
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="filter-from" className="block text-xs font-medium text-slate-700">
                 From Date
               </label>
@@ -244,7 +244,7 @@ export function EventSearchFilters({
                 className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="filter-to" className="block text-xs font-medium text-slate-700">
                 To Date
               </label>
@@ -258,12 +258,12 @@ export function EventSearchFilters({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <button
               type="button"
               onClick={handleReset}
               disabled={isLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               Reset
@@ -271,7 +271,7 @@ export function EventSearchFilters({
             <button
               type="submit"
               disabled={isLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
             >
               <Search className="h-4 w-4" aria-hidden="true" />
               Search Events
