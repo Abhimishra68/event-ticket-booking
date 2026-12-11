@@ -1,8 +1,10 @@
+import { ConflictError } from '../errors/app-error';
 import type {
   EventRecord,
   EventRepository,
   SoftDeleteEventResult,
 } from '../repositories/event.repository';
+import { validateCreateEventInput } from '../validators/event.validator';
 
 export interface CreateEventInput {
   code: string;
@@ -26,9 +28,15 @@ export interface UpdateEventInput {
 export class EventService {
   constructor(protected readonly eventRepository: EventRepository) {}
 
-  async createEvent(_input: CreateEventInput): Promise<EventRecord> {
-    void _input;
-    throw new Error('Not implemented');
+  async createEvent(input: CreateEventInput): Promise<EventRecord> {
+    const validated = validateCreateEventInput(input);
+
+    const existing = await this.eventRepository.findByCode(validated.code);
+    if (existing) {
+      throw new ConflictError(`Event with code "${validated.code}" already exists`);
+    }
+
+    return this.eventRepository.create(validated);
   }
 
   async updateEvent(_id: string, _input: UpdateEventInput): Promise<EventRecord> {
