@@ -67,8 +67,12 @@ export class EventService {
     return updated;
   }
 
-  async deleteEvent(_id: string): Promise<SoftDeleteEventResult> {
-    void _id;
-    throw new Error('Not implemented');
+  async deleteEvent(id: string): Promise<SoftDeleteEventResult> {
+    const eventId = validateEventIdParam(id);
+    const result = await this.eventRepository.softDeleteWithBookings(eventId, new Date());
+    if (!result) {
+      throw new NotFoundError('Event not found');
+    }
+    return result;
   }
 }
