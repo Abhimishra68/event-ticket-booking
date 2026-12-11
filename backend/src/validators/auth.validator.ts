@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { ValidationError, type ErrorDetail } from '../errors/app-error';
+import { ValidationError } from '../errors/app-error';
+import { mapZodDetails } from './zod-utils';
 
 export const registerBodySchema = z.object({
   name: z
@@ -31,13 +32,6 @@ export const loginBodySchema = z.object({
 
 export type ValidatedRegisterInput = z.infer<typeof registerBodySchema>;
 export type ValidatedLoginInput = z.infer<typeof loginBodySchema>;
-
-function mapZodDetails(error: z.ZodError): ErrorDetail[] {
-  return error.issues.map((issue) => ({
-    field: issue.path.join('.') || undefined,
-    message: issue.message,
-  }));
-}
 
 export function validateRegisterInput(input: unknown): ValidatedRegisterInput {
   const result = registerBodySchema.safeParse(input);

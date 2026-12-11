@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { ValidationError, type ErrorDetail } from '../errors/app-error';
+import { ValidationError } from '../errors/app-error';
 import type {
   AllowedEventCategory,
   CreateEventRecordInput,
   EventSearchFilter,
   UpdateEventRecordInput,
 } from '../repositories/event.repository';
+import { MAX_PG_INT, mapZodDetails, parseStrictIsoDateTime } from './zod-utils';
 
 export const ALLOWED_EVENT_CATEGORIES = [
   'CONCERT',
@@ -13,13 +14,6 @@ export const ALLOWED_EVENT_CATEGORIES = [
   'SPORTS',
   'THEATRE',
 ] as const satisfies readonly AllowedEventCategory[];
-
-function mapZodDetails(error: z.ZodError): ErrorDetail[] {
-  return error.issues.map((issue) => ({
-    field: issue.path.join('.') || undefined,
-    message: issue.message,
-  }));
-}
 
 const categorySchema = z
   .string({ required_error: 'Category is required' })
@@ -36,11 +30,11 @@ const categorySchema = z
 const startsAtSchema = z
   .union([z.string({ required_error: 'Start date-time is required' }), z.date()])
   .transform((val, ctx): Date => {
-    const parsed = val instanceof Date ? val : new Date(val);
-    if (Number.isNaN(parsed.getTime())) {
+    const parsed = val instanceof Date ? val : parseStrictIsoDateTime(val);
+    if (!parsed || Number.isNaN(parsed.getTime())) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'startsAt must be a valid ISO-8601 date-time',
+        message: 'startsAt must be a valid ISO-8601 date-time with timezone (e.g. Z)',
       });
       return z.NEVER;
     }
@@ -69,14 +63,16 @@ const eventBaseSchema = z.object({
   ticketPricePaise: z
     .number({ required_error: 'Ticket price is required' })
     .int('Ticket price must be a whole integer in paise')
-    .min(0, 'Ticket price must be 0 or greater'),
+    .min(0, 'Ticket price must be 0 or greater')
+    .max(MAX_PG_INT, `Ticket price must not exceed ${MAX_PG_INT}`),
 });
 
 export const createEventSchema = eventBaseSchema.extend({
   seatsAvailable: z
     .number({ required_error: 'Seats available is required' })
     .int('Seats available must be a whole integer')
-    .min(0, 'Seats available must be 0 or greater'),
+    .min(0, 'Seats available must be 0 or greater')
+    .max(MAX_PG_INT, `Seats available must not exceed ${MAX_PG_INT}`),
 });
 
 export const updateEventSchema = eventBaseSchema.strict(
@@ -184,8 +180,8 @@ function parseSearchDate(raw: unknown, field: 'from' | 'to'): Date | undefined {
     return parsed;
   }
 
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) {
+  const parsed = parseStrictIsoDateTime(trimmed);
+  if (!parsed) {
     throw new ValidationError('Invalid search query', [
       { field, message: `${field} must be a valid ISO-8601 date` },
     ]);
@@ -198,9 +194,9 @@ function parseNonNegativeInt(raw: unknown, field: 'minPrice' | 'maxPrice'): numb
     return undefined;
   }
   if (typeof raw === 'number') {
-    if (!Number.isInteger(raw) || raw < 0) {
+    if (!Number.isInteger(raw) || raw < 0 || raw > MAX_PG_INT) {
       throw new ValidationError('Invalid search query', [
-        { field, message: `${field} must be a non-negative whole integer (paise)` },
+        { field, message: `${field} must be a non-negative 32-bit integer (paise)` },
       ]);
     }
     return raw;
@@ -222,9 +218,9 @@ function parseNonNegativeInt(raw: unknown, field: 'minPrice' | 'maxPrice'): numb
   }
 
   const value = Number(trimmed);
-  if (!Number.isSafeInteger(value)) {
+  if (!Number.isSafeInteger(value) || value > MAX_PG_INT) {
     throw new ValidationError('Invalid search query', [
-      { field, message: `${field} is out of safe integer range` },
+      { field, message: `${field} exceeds maximum supported integer range` },
     ]);
   }
   return value;

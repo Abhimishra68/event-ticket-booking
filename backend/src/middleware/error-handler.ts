@@ -1,6 +1,7 @@
 import type { ErrorRequestHandler } from 'express';
 import { ZodError } from 'zod';
 import { AppError } from '../errors/app-error';
+import { mapZodDetails } from '../validators/zod-utils';
 
 interface ErrorPayload {
   error: {
@@ -30,15 +31,11 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   }
 
   if (err instanceof ZodError) {
-    const details = err.issues.map((issue) => ({
-      field: issue.path.join('.') || undefined,
-      message: issue.message,
-    }));
     res.status(400).json({
       error: {
         code: 'VALIDATION_ERROR',
         message: 'Invalid request payload',
-        details,
+        details: mapZodDetails(err),
       },
     });
     return;

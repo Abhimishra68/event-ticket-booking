@@ -71,8 +71,20 @@ describe('EventService', () => {
         overrides: { startsAt: 'not-a-date' },
       },
       {
+        caseName: 'numeric string startsAt date',
+        overrides: { startsAt: '12345' },
+      },
+      {
+        caseName: 'impossible calendar startsAt date',
+        overrides: { startsAt: '2026-02-30T10:00:00.000Z' },
+      },
+      {
         caseName: 'negative ticketPricePaise',
         overrides: { ticketPricePaise: -100 },
+      },
+      {
+        caseName: 'ticketPricePaise exceeding INT4 max',
+        overrides: { ticketPricePaise: 3_000_000_000 },
       },
       {
         caseName: 'decimal ticketPricePaise',
@@ -617,12 +629,20 @@ describe('EventService', () => {
         query: { from: 'not-a-date' },
       },
       {
+        caseName: 'numeric string from date',
+        query: { from: '12345' },
+      },
+      {
         caseName: 'impossible calendar date',
         query: { to: '2026-02-30' },
       },
       {
         caseName: 'negative minPrice',
         query: { minPrice: '-50' },
+      },
+      {
+        caseName: 'minPrice exceeding INT4 max',
+        query: { minPrice: '3000000000' },
       },
       {
         caseName: 'decimal maxPrice',
