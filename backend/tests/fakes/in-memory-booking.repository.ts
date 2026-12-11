@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError } from '../../src/errors/app-error';
+import { ConflictError, NotFoundError, ValidationError } from '../../src/errors/app-error';
 import type {
   BookingRecord,
   BookingRepository,
   BookingWithEventRecord,
   BookTicketsInput,
 } from '../../src/repositories/booking.repository';
+import { MAX_PG_INT } from '../../src/validators/zod-utils';
 import type { InMemoryEventRepository } from './in-memory-event.repository';
 
 /**
@@ -18,18 +19,25 @@ export class InMemoryBookingRepository implements BookingRepository {
 
   async bookTicketsAtomically(input: BookTicketsInput): Promise<BookingRecord> {
     const event = this.eventRepository.getMutableEventForTest(input.eventId);
-    if (!event) {
-      throw new Error('Event missing in fake store');
+    if (!event || event.deletedAt !== null) {
+      throw new NotFoundError('Event not found');
+    }
+
+    if (event.startsAt.getTime() <= input.now.getTime()) {
+      throw new ConflictError('Cannot book tickets for an event that has already started');
     }
 
     if (event.seatsAvailable < input.tickets) {
       throw new ConflictError('Not enough seats available for this event');
     }
 
-    event.seatsAvailable -= input.tickets;
-
     const unitPricePaise = event.ticketPricePaise;
     const totalPricePaise = unitPricePaise * input.tickets;
+    if (!Number.isSafeInteger(totalPricePaise) || totalPricePaise > MAX_PG_INT) {
+      throw new ValidationError('Total booking price exceeds maximum supported amount');
+    }
+
+    event.seatsAvailable -= input.tickets;
 
     const record: BookingRecord = {
       id: randomUUID(),
