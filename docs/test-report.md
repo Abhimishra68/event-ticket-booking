@@ -1,6 +1,6 @@
 # Verified Test & Coverage Report
 
-> Updated on 2026-12-11 against an isolated Neon PostgreSQL test branch (`qa-isolated-test`, branch ID `br-cold-fog-biofuxlr`, PostgreSQL 18) leaving the `production` branch (`br-bitter-union-biyskx3p`) untouched. Every metric below comes directly from observed terminal outputs, coverage reports, and Playwright/HTTP runs in this workspace.
+> Updated on 2026-12-12 against an isolated Neon PostgreSQL test branch (`qa-isolated-test`, branch ID `br-cold-fog-biofuxlr`, PostgreSQL 18) leaving the `production` branch (`br-bitter-union-biyskx3p`) untouched. Every metric below comes directly from observed terminal outputs, coverage reports, and Playwright/HTTP runs in this workspace.
 
 ---
 
@@ -8,11 +8,11 @@
 
 | Verification Layer | Command | Suites / Files | Passed | Failed | Skipped | Key Coverage / Metric |
 |---|---|---|---|---|---|---|
-| **Backend (Unit + API + Security + Real PostgreSQL)** | `npm --prefix backend run test:coverage` | 16 suites | **197** | 0 | 0 | **92.98% Stmts** \| **76.92% Branch** \| **97.32% Funcs** \| **92.90% Lines** (`98.82%` services stmts) |
-| **Frontend (Vitest + RTL)** | `npm --prefix frontend run test:coverage` | 8 files | **44** | 0 | 0 | **88.09% Stmts** \| **82.97% Branch** \| **84.55% Funcs** \| **88.09% Lines** (`94.55%` components) |
-| **E2E (Real Chrome via Playwright)** | `npm run test:e2e` | 3 specs | **10** | 0 | 0 | Journeys 1–3 + weird inputs, double-click, mid-session 401 expiry, two-tab last-seat race, network-drop recovery, Back/Forward/Refresh URL sync, & modal keyboard trap (`1.3m`) |
+| **Backend (Unit + API + Security + Real PostgreSQL)** | `npm --prefix backend run test:coverage` | 16 suites | **199** | 0 | 0 | **93.02% Stmts** \| **77.08% Branch** \| **97.32% Funcs** \| **92.94% Lines** (`98.82%` services stmts) |
+| **Frontend (Vitest + RTL)** | `npm --prefix frontend run test:coverage` | 8 files | **45** | 0 | 0 | **88.11% Stmts** \| **83.30% Branch** \| **84.67% Funcs** \| **88.11% Lines** (`94.55%` components) |
+| **E2E (Real Chrome via Playwright)** | `npm run test:e2e` | 3 specs | **10** | 0 | 0 | Journeys 1–3 + weird inputs, double-click, mid-session 401 expiry, two-tab last-seat race, network-drop recovery, Back/Forward/Refresh URL sync, modal keyboard trap, & 8 desktop/mobile screenshots (`1.3m`) |
 | **Static Quality Gates** | `format:check`, `lint`, `typecheck`, `build` | Backend + Frontend | All pass | 0 errors | 0 | `eslint`: 0 errors (1 pre-existing warning in `AuthContext.tsx:127`); Prettier, `tsc --noEmit`, `tsc -p tsconfig.build.json`, & `vite build` clean |
-| **Total Automated Suite** | Backend + Frontend + E2E | **27 suites** | **251** | **0** | **0** | **100% passing across all test layers** |
+| **Total Automated Suite** | Backend + Frontend + E2E | **27 suites** | **254** | **0** | **0** | **100% passing across all test layers** |
 
 ---
 
@@ -48,7 +48,7 @@ All requirements and qualitative checks were cross-checked directly against the 
 
 6. **Infinite Hung-Request Loading Trap (`frontend/src/api/client.ts`):**
    - **Defect:** `fetch` calls had no client-side `AbortController` timeout. Live browser emulation of a hung `/book` request left the modal disabled on `"Confirming..."` with `Close`/`Escape` locked indefinitely.
-   - **RED -> GREEN:** Added fake-timer `AbortSignal` / `15_000 ms` timeout test in [`client.test.ts`](../frontend/src/api/client.test.ts), then added `DEFAULT_REQUEST_TIMEOUT_MS = 15_000` `AbortController` handling in [`client.ts`](../frontend/src/api/client.ts) mapping client timeouts to `ApiError(408, 'REQUEST_TIMEOUT', ...)`.
+   - **RED -> GREEN:** Added fake-timer `AbortSignal` timeout test in [`client.test.ts`](../frontend/src/api/client.test.ts), added `AbortController` timeout handling in [`client.ts`](../frontend/src/api/client.ts) mapping client timeouts to `ApiError(408, 'REQUEST_TIMEOUT', ...)`, and later increased `DEFAULT_REQUEST_TIMEOUT_MS` to `60_000` (`60s`) alongside `VITE_API_BASE_URL` trailing-slash/`/api` normalization (`fe34527`) to accommodate Render free-tier cold starts.
 
 7. **Missing Synchronous Double-Submit Locks on Admin & Cancellation Actions (`AdminDashboardPage.tsx`, `MyBookingsPage.tsx`):**
    - **Defect:** While `BookModal` guarded against same-tick double submits with a ref, `handleSaveEvent`, `handleConfirmAddSeats`, `handleConfirmDeleteEvent`, and `handleConfirmCancel` relied solely on async React state (`isSavingForm`, `isAddingSeats`, `isDeleting`, `isCancelling`), permitting duplicate calls within the same tick before disable re-render.
@@ -60,13 +60,17 @@ All requirements and qualitative checks were cross-checked directly against the 
 
 9. **PostgreSQL `INT4` Overflow Returning HTTP 500 on Seat Restoration (`backend/src/repositories/prisma-booking.repository.ts`):**
    - **Defect:** `cancelBookingAtomically` performed `tx.event.update({ seatsAvailable: { increment: updatedRow.tickets } })` without guarding `MAX_PG_INT - tickets`. When `book` + `addSeats` pushed `seatsAvailable` near `2,147,483,647`, cancelling caused an uncaught PostgreSQL SQLSTATE `22003` HTTP `500` instead of a clean `400 VALIDATION_ERROR`.
-   - **RED -> GREEN:** Reproduced HTTP `500` against real Neon PostgreSQL in [`bookings.db.api.test.ts`](../backend/tests/integration/bookings.db.api.test.ts) (`Expected: 400`, `Received: 500`); updated `cancelBookingAtomically` to perform a conditional `tx.event.updateMany` with `seatsAvailable <= MAX_PG_INT - tickets` inside the transaction (plus `22003`/`P2020` fallback catch), rolling back the booking cleanly and returning `400 VALIDATION_ERROR` (verified `96 / 96` in targeted suite and `197 / 197` in full backend run).
+   - **RED -> GREEN:** Reproduced HTTP `500` against real Neon PostgreSQL in [`bookings.db.api.test.ts`](../backend/tests/integration/bookings.db.api.test.ts) (`Expected: 400`, `Received: 500`); updated `cancelBookingAtomically` to perform a conditional `tx.event.updateMany` with `seatsAvailable <= MAX_PG_INT - tickets` inside the transaction (plus `22003`/`P2020` fallback catch), rolling back the booking cleanly and returning `400 VALIDATION_ERROR`.
+
+10. **Stale Deleted-User JWT Returning HTTP 500 on `POST /api/events/:id/book` (`backend/src/repositories/prisma-booking.repository.ts`):**
+    - **Defect:** Because `bookTicketsAtomically` joins directly against `users(id)` via the `bookings_user_id_fkey` foreign key in PostgreSQL, a valid non-expired JWT whose user account was later deleted triggered an unhandled SQLSTATE `23503` HTTP `500`.
+    - **RED -> GREEN:** Added failing PostgreSQL integration test in [`bookings.db.api.test.ts`](../backend/tests/integration/bookings.db.api.test.ts) (`5fff36e`, confirming `Received: 500`, `Expected: 401`), then caught SQLSTATE `23503` in [`prisma-booking.repository.ts`](../backend/src/repositories/prisma-booking.repository.ts) (`ea85d1e`), verifying `!userExists` and throwing `UnauthorizedError` (`401 UNAUTHORIZED`) with `seatsAvailable` unchanged (`26 / 26` in `bookings.db.api.test.ts`, `199 / 199` full backend).
 
 ---
 
 ## 4. Backend Suite Breakdown & Coverage (`npm --prefix backend run test:coverage`)
 
-Run with Jest `--runInBand --coverage` against isolated Neon PostgreSQL branch `qa-isolated-test` (`br-cold-fog-biofuxlr`): **16 suites passed, 197 tests passed (145.20 s)**.
+Run with Jest `--runInBand --coverage` against isolated Neon PostgreSQL branch `qa-isolated-test` (`br-cold-fog-biofuxlr`): **16 suites passed, 199 tests passed (137.62 s)**.
 
 ### 4.1 Per-Suite Test Counts
 
@@ -79,29 +83,29 @@ Run with Jest `--runInBand --coverage` against isolated Neon PostgreSQL branch `
 | `tests/unit/booking.service.test.ts` | Unit | 20 | PASS | Ticket bounds, past/sold-out rejection, immutable price snapshots, cancel ownership, idempotency pass-through |
 | `tests/unit/tx-retry.test.ts` | Unit | 2 | PASS | Bounded retry logic for PostgreSQL `40P01` deadlocks / serialization failures |
 | `tests/api/auth.api.test.ts` | API (Fake Repos) | 9 | PASS | Auth Zod schema rejection, generic `401`, privilege escalation guard, JSON error format |
-| `tests/api/security.api.test.ts` | API (Fake Repos) | 10 | PASS | Helmet headers, CORS allow-list, auth rate limiter (`429`), `404`/`405` Method Not Allowed, `413` payload cap, sanitized `500` errors |
+| `tests/api/security.api.test.ts` | API (Fake Repos) | 11 | PASS | Helmet headers, CORS allow-list + trailing-slash normalization, auth rate limiter (`429`), `404`/`405` Method Not Allowed, `413` payload cap, sanitized `500` errors |
 | `tests/api/docs.api.test.ts` | API (Docs) | 2 | PASS | OpenAPI 3.0 spec completeness across endpoints & Swagger UI at `/api/docs` |
 | `tests/integration/auth.db.api.test.ts` | DB Integration | 6 | PASS | PostgreSQL unique email constraints & simultaneous duplicate registration race (`TC02`) |
 | `tests/integration/events.db.api.test.ts` | DB Integration | 15 | PASS | PostgreSQL Admin event CRUD, duplicate `code` (`409`), immutable `PUT` seats, `add-seats`, soft-delete booking cancellation |
 | `tests/integration/events.search.db.api.test.ts` | DB Integration | 6 | PASS | `GET /api/events` & `/api/events/search`, multi-filter `AND`, invalid ranges (`400`), soft-delete hiding, SQLi & literal `%`/`_` search matching |
-| `tests/integration/bookings.db.api.test.ts` | DB Integration | 25 | PASS | Transactional seat booking, `Idempotency-Key` replay/bounds/mismatch (`TC53`/`TC59`), overflow (`TC57`), cancel seat `INT4` overflow rollback (`400`), `0`-paise & price snapshot (`TC55`/`TC56`), exact start boundary (`TC50`/`TC69`), owner cancel (`TC65`) |
+| `tests/integration/bookings.db.api.test.ts` | DB Integration | 26 | PASS | Transactional seat booking, `Idempotency-Key` replay/bounds/mismatch (`TC53`/`TC59`), overflow (`TC57`), deleted-user FK `23503 -> 401`, cancel seat `INT4` overflow rollback (`400`), `0`-paise & price snapshot (`TC55`/`TC56`), exact start boundary (`TC50`/`TC69`), owner cancel (`TC65`) |
 | `tests/integration/concurrency.db.api.test.ts` | DB Concurrency | 6 | PASS | Concurrent duplicate code (`TC17`), 20-request & 200-request parallel booking bursts (`TC51`/`TC52`), parallel duplicate cancellation (`TC67`), multi-booking parallel cancel (`TC99`) |
 | `tests/integration/concurrency-mixed.db.api.test.ts` | DB Concurrency | 5 | PASS | Concurrent `add-seats` + book (`TC79`), delete + book race (`TC80`), price edit + book (`TC91`), duplicate code update (`TC92`), cancel + rebook (`TC95`) |
 | `tests/integration/transactions-integrity.db.test.ts` | DB Integrity | 6 | PASS | Trigger-forced PostgreSQL rollbacks (`TC54`/`TC71`), DB `CHECK` constraints (`TC97`), FK enforcement (`TC77`), reconnect durability (`TC78`/`TC98`), live deadlock retry recovery (`TC93`) |
-| **Total** | **16 Suites** | **197** | **100% PASS** | **0 failed, 0 skipped** |
+| **Total** | **16 Suites** | **199** | **100% PASS** | **0 failed, 0 skipped** |
 
 ### 4.2 Backend Jest Code Coverage
 
 | Directory / Scope | % Stmts | % Branch | % Funcs | % Lines |
 |---|---|---|---|---|
-| **All files** | **92.98%** | **76.92%** | **97.32%** | **92.90%** |
+| **All files** | **93.02%** | **77.08%** | **97.32%** | **92.94%** |
 | `src` (`app.ts`) | 96.96% | 82.35% | 100% | 96.96% |
 | `src/controllers` | 93.50% | 35.71% | 100% | 93.50% |
 | `src/docs` (`openapi.ts`) | 100% | 100% | 100% | 100% |
 | `src/errors` (`app-error.ts`) | 100% | 28.57% | 100% | 100% |
 | `src/lib` | 93.54% | 96.15% | 100% | 93.10% |
 | `src/middleware` | 93.22% | 89.65% | 100% | 93.10% |
-| `src/repositories` | 85.25% | 68.25% | 92.30% | 85.16% |
+| `src/repositories` | 85.62% | 69.23% | 92.30% | 85.53% |
 | `src/routes` | 100% | 66.66% | 100% | 100% |
 | `src/services` | 98.82% | 86.95% | 100% | 98.79% |
 | `src/validators` | 92.22% | 79.31% | 95.65% | 92.17% |
@@ -110,7 +114,7 @@ Run with Jest `--runInBand --coverage` against isolated Neon PostgreSQL branch `
 
 ## 5. Frontend Suite Breakdown & Coverage (`npm --prefix frontend run test:coverage`)
 
-Run with Vitest `v3.2.7` + `@vitest/coverage-v8`: **8 test files passed, 44 tests passed (25.88 s)**.
+Run with Vitest `v3.2.7` + `@vitest/coverage-v8`: **8 test files passed, 45 tests passed (19.48 s)**.
 
 ### 5.1 Per-File Test Counts
 
@@ -118,21 +122,21 @@ Run with Vitest `v3.2.7` + `@vitest/coverage-v8`: **8 test files passed, 44 test
 |---|---|---|---|
 | `src/utils/format.test.ts` | 6 | PASS | INR formatting, `rupeesToPaise`, date/time localization, `isEventStarted`, `canCancelBooking` |
 | `src/components/ToastProvider.test.tsx` | 1 | PASS | Success/error toast rendering, manual dismiss, timed auto-dismiss |
-| `src/api/client.test.ts` | 4 | PASS | Protected `401` session clearing + `stagepass:unauthorized`, `/auth/login` exclusion, non-JSON `502` `ApiError` wrapping, `15s` request timeout `408 REQUEST_TIMEOUT` |
+| `src/api/client.test.ts` | 5 | PASS | Protected `401` session clearing + `stagepass:unauthorized`, `/auth/login` exclusion, non-JSON `502` `ApiError` wrapping, `60s` request timeout `408 REQUEST_TIMEOUT`, `VITE_API_BASE_URL` trailing-slash/`/api` normalization |
 | `src/pages/MyBookingsPage.test.tsx` | 4 | PASS | `Cancel` button gated to `CONFIRMED` non-deleted upcoming bookings, confirmation dialog, dashboard seat refresh, synchronous double-click lock & modal focus trap |
 | `src/components/EventBooking.test.tsx` | 11 | PASS | Sold-out/started button lock + reason labels, quantity bounds `1..seatsAvailable`, live totals, `Idempotency-Key`, Escape dismiss, XSS escaping (`TC82`), network error recovery (`TC87`), synchronous double-submit lock, `0`-seat modal disable, dialog focus trap/restoration |
 | `src/pages/EventsDashboard.test.tsx` | 6 | PASS | Loading skeletons, empty & error retry states, URL query filter sync & range validation, live seat refresh on book, stale `409` live sync (`TC94`), clearing stale events & showing `Clear filters` on invalid URL params |
 | `src/pages/AuthPages.test.tsx` | 6 | PASS | Unauthenticated redirects, Login/Register validation & server errors, register auto-login, logout cleanup (`TC96`), mid-session expired-token auto-logout |
 | `src/pages/AdminDashboard.test.tsx` | 6 | PASS | Non-admin control hiding & `/admin` redirect, form validation & `409` field-level error mapping, read-only seats (`ADR-003`), add-seats validation, `ADR-002` soft-delete confirmation, synchronous double-submit locks & modal focus trap |
-| **Total** | **44** | **100% PASS** | **0 failed, 0 skipped** |
+| **Total** | **45** | **100% PASS** | **0 failed, 0 skipped** |
 
 ### 5.2 Frontend V8 Code Coverage
 
 | Directory / Scope | % Stmts | % Branch | % Funcs | % Lines |
 |---|---|---|---|---|
-| **All files** *(incl. Vite/Tailwind config & `main.tsx`)* | **88.09%** | **82.97%** | **84.55%** | **88.09%** |
+| **All files** *(incl. Vite/Tailwind config & `main.tsx`)* | **88.11%** | **83.30%** | **84.67%** | **88.11%** |
 | `frontend/src` (`App.tsx`, `main.tsx`) | 71.83% | 50.00% | 33.33% | 71.83% |
-| `frontend/src/api` (`client.ts`) | 61.58% | 76.66% | 33.33% | 61.58% |
+| `frontend/src/api` (`client.ts`) | 62.82% | 83.33% | 37.50% | 62.82% |
 | `frontend/src/components` | 94.55% | 92.42% | 93.10% | 94.55% |
 | `frontend/src/context` | 85.58% | 78.12% | 100% | 85.58% |
 | `frontend/src/hooks` (`useDialogFocus.ts`, `useEscapeKey.ts`) | 85.86% | 83.78% | 100% | 85.86% |
@@ -149,7 +153,7 @@ Executed against the live Express + isolated Neon PostgreSQL (`br-cold-fog-biofu
 | Spec File | Tests | Passed | Duration | End-to-End Scenarios Verified |
 |---|---|---|---|---|
 | `e2e/user-booking-flow.spec.ts` | 1 | 1 | 6.4 s | **Journey 1 (`TC100`/`TC88`/`TC96`):** Register new user -> verify sold-out `DEMO-SOLDOUT-01` disabled -> logout & login -> search (`Arijit` + `CONCERT`) with URL persistence -> book tickets -> verify `CONFIRMED` in My Bookings -> cancel & confirm seats restored |
-| `e2e/admin-and-responsive.spec.ts` | 1 | 1 | 24.8 s | **Journey 3 (`TC82`/`TC90`):** Admin login -> responsive overflow & mobile drawer checks (`1280x800`, `768x1024`, `375x812`) + screenshots (`docs/screenshots/`) -> create XSS event safely -> edit price with read-only seats (`ADR-003`) -> add seats -> book ticket -> soft-delete via `ADR-002` modal -> verify `CANCELLED` booking history |
+| `e2e/admin-and-responsive.spec.ts` | 1 | 1 | 26.1 s | **Journey 3 (`TC82`/`TC90`):** Admin login -> responsive overflow & mobile drawer checks (`1280x800`, `768x1024`, `375x812`) + desktop/mobile screenshots (`docs/screenshots/`) -> create XSS event safely -> edit price with read-only seats (`ADR-003`) -> add seats -> book ticket -> soft-delete via `ADR-002` modal -> verify `CANCELLED` booking history |
 | `e2e/qa-adversarial.spec.ts` | 8 | 8 | ~35.7 s *(test steps)* | **Journey 2 + Adversarial QA:** (1) Over-booking refusal (`> seatsAvailable` client guard + server `409` after concurrent seat reduction); (2) Wildcard (`%%%___`) search + weird quantities (`0`, `-2`, `1.5`, `1e2`, blank); (3) Rapid double-click on Confirm Booking creates 1 booking; (4) Mid-session expired JWT triggers `401` auto-logout & `/login` redirect; (5) Two isolated Chrome browser tabs race for the last seat (winner confirms, loser hits `409` and live-syncs to `0 seats available` / disabled button); (6) Latency (`600 ms` delay) + `connectionreset` drop on `/book` recovers cleanly on Retry with 1 booking; (7) Reload, `Back`/`Forward`, and invalid URL param `Clear filters` recovery; (8) Keyboard `Enter` open, `Tab`/`Shift+Tab` trap inside `BookModal`, and `Escape` focus restoration |
 | **Total** | **10** | **10** | **1.3 m total** | **0 failed, 0 skipped** |
 
@@ -175,7 +179,7 @@ Measured against live `http://localhost:4000` backed by Neon PostgreSQL branch `
 
 ## 8. Remaining Known Gaps & Intentional Exclusions
 
-- **`prompts/` Export Pending Final Submission Packaging:** Per PDF 1 rules requiring unedited raw AI chat transcripts, [`prompts/`](../prompts/README.md) currently contains setup notes only; raw unedited conversation transcripts (including this QA session and redacted secrets/paths) must be exported by the candidate after final checks without editing wording.
+- **Raw AI Transcripts Exported (`prompts/`):** Unedited raw Antigravity session transcripts (covering planning, implementation, QA audit, deployment, and subagent runs, redacted strictly for DB credentials, tokens/secrets, personal emails, and local paths) are committed under [`prompts/`](../prompts/README.md).
 - **Automated WCAG Audit Tool Not Installed:** Keyboard navigation, modal focus traps, accessible labels, and validation announcements were tested manually and automated in Chrome/Vitest, whereas no standalone `axe-core` / Lighthouse CLI accessibility scan is installed in the repository, so full WCAG 2.1 contrast/compliance cannot be claimed from automated scans alone.
 - **Pre-existing ESLint Warning:** `frontend/src/context/AuthContext.tsx:127` triggers `react-refresh/only-export-components` warning (`eslint`: `0` errors, `1` warning).
 - **`backend/src/server.ts` Excluded from Jest Instrumentation:** Process entrypoint signal/port handling is excluded in `jest.config.ts` and exercised via live Playwright server startup/shutdown instead.

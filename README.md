@@ -4,7 +4,8 @@ Full-stack **Event Ticket Booking System** built using strict **Red → Green �
 
 - **Live Frontend (Vercel):** https://event-ticket-booking-dusky.vercel.app
 - **Live API & Swagger Docs (Render):** https://stagepass-api-4jwx.onrender.com/api/docs/ ([Health check](https://stagepass-api-4jwx.onrender.com/api/health))
-- **Architecture Decision Records:** [`docs/decisions/`](./docs/decisions/README.md) (`ADR-001` through `ADR-007`)
+- **Architecture Decision Records ([`docs/decisions/`](./docs/decisions/README.md)):**
+  - [ADR-001](./docs/decisions/ADR-001-protected-event-listing.md) Protected Event Listing | [ADR-002](./docs/decisions/ADR-002-soft-delete-events-and-cancel-bookings.md) Soft-Delete Events | [ADR-003](./docs/decisions/ADR-003-immutable-seats-on-event-update.md) Immutable Seats on Update | [ADR-004](./docs/decisions/ADR-004-past-events-booking-and-admin-edits.md) Past Events & Admin Edits | [ADR-005](./docs/decisions/ADR-005-event-search-semantics.md) Search Semantics | [ADR-006](./docs/decisions/ADR-006-http-status-codes-and-error-contract.md) HTTP Status & Error Contract | [ADR-007](./docs/decisions/ADR-007-atomic-conditional-update-for-booking-concurrency.md) Atomic SQL Booking CTE
 - **Requirements Traceability Matrix:** [`docs/traceability.md`](./docs/traceability.md)
 - **Adversarial Test Matrix (`TC01`–`TC100`):** [`docs/adversarial-test-matrix.md`](./docs/adversarial-test-matrix.md)
 - **Full Test & Coverage Report:** [`docs/test-report.md`](./docs/test-report.md)
@@ -180,13 +181,12 @@ For clarity during code review, a production deployment would additionally add:
 
 ## 7. Screenshots & Responsive UX
 
-| Upcoming Events Dashboard (Desktop) | Mobile Responsive View (`375×812`) |
-|---|---|
-| ![Upcoming Events Dashboard Desktop](./docs/screenshots/dashboard-desktop.png) | ![Upcoming Events Dashboard Mobile](./docs/screenshots/dashboard-mobile.png) |
-
-| My Bookings & Cancellation Flow | Admin Event Management Console |
-|---|---|
-| ![My Bookings Desktop](./docs/screenshots/bookings-desktop.png) | ![Admin Dashboard Desktop](./docs/screenshots/admin-desktop.png) |
+| Screen | Desktop (`1280×800`) | Mobile (`375×812`) |
+|---|---|---|
+| **Upcoming Events Dashboard** | ![Upcoming Events Dashboard Desktop](./docs/screenshots/dashboard-desktop.png) | ![Upcoming Events Dashboard Mobile](./docs/screenshots/dashboard-mobile.png) |
+| **Ticket Booking Modal** | ![Book Tickets Modal Desktop](./docs/screenshots/book-modal-desktop.png) | ![Book Tickets Modal Mobile](./docs/screenshots/book-modal-mobile.png) |
+| **My Bookings & Cancellation** | ![My Bookings Desktop](./docs/screenshots/bookings-desktop.png) | ![My Bookings Mobile](./docs/screenshots/bookings-mobile.png) |
+| **Admin Event Management** | ![Admin Dashboard Desktop](./docs/screenshots/admin-desktop.png) | ![Admin Dashboard Mobile](./docs/screenshots/admin-mobile.png) |
 
 ---
 
@@ -208,7 +208,7 @@ For detailed file-by-file breakdowns, code coverage tables, and the full 100-sce
 
 | Layer | Suite | Scope | Verified Result |
 |---|---|---|---|
-| **Backend** | `npm --prefix backend run test:coverage` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/405/413/500, Swagger `/api/docs`, Neon PostgreSQL integration, literal wildcard search matching, cancel `INT4` overflow rollback, ACID trigger rollbacks, `CHECK`/`FK` integrity, & 200-request parallel concurrency bursts | **16 suites, 197 tests passed** (**92.98% stmts**, **98.82% services**) |
+| **Backend** | `npm --prefix backend run test:coverage` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/405/413/500, Swagger `/api/docs`, Neon PostgreSQL integration, deleted-user `23503 -> 401`, literal wildcard search matching, cancel `INT4` overflow rollback, ACID trigger rollbacks, `CHECK`/`FK` integrity, & 200-request parallel concurrency bursts | **16 suites, 199 tests passed** (**93.02% stmts**, **98.82% services**) |
 | **Frontend** | `npm --prefix frontend run test:coverage` | Vitest + React Testing Library covering Auth/RBAC/Logout/Mid-session `401` expiry (`TC96`), `apiClient` `60s` timeout & URL normalization, Upcoming Events & URL Search/Reset, modal keyboard focus traps (`useDialogFocus`), BookModal/Admin/Cancel double-submit locks, `Idempotency-Key`, stale `409` live sync (`TC94`), XSS JSX escaping (`TC82`), network failures (`TC87`), Admin CRUD, & Toast feedback | **8 test files, 45 tests passed** (**88.11% stmts**, **94.55% components**) |
 | **E2E (Real Chrome)** | `npm run test:e2e` ([`e2e/README.md`](./e2e/README.md)) | Playwright full booking lifecycle (`TC100`), over-booking refusal (Journey 2), Admin CRUD & ADR-002 soft-delete history (Journey 3), XSS check (`TC82`), responsive checks (`TC90`), & adversarial QA (wildcards/weird inputs, double-clicks, expired JWT, two-tab last-seat race, network-drop retry, Back/Forward/Refresh URL sync, modal keyboard trap) | **3 spec files, 10 / 10 E2E tests passed** |
 
@@ -216,12 +216,10 @@ For detailed file-by-file breakdowns, code coverage tables, and the full 100-sce
 
 ## 9. My AI Usage
 
-- **Tools Used:** Antigravity IDE with Google/Anthropic coding assistants (Gemini / Claude).
+- **Tools Used:** Antigravity IDE (Claude Opus, alongside Gemini planning/browser verification).
 - **How AI Was Used:**
-  - Authored initial Architecture Decision Records (`ADR-001` through `ADR-007`) and requirements traceability matrix (`docs/traceability.md`) to lock edge-case semantics before coding.
-  - Executed strict Red → Green → Refactor TDD loops across Auth, Event CRUD & Search, Booking & Cancellation rules, and PostgreSQL concurrency tests (`concurrency.db.api.test.ts`).
-  - Scaffolded and tested the React + TypeScript + Tailwind SPA components against typed API contracts and Vitest/RTL suites.
-  - Added OpenAPI 3.0 Swagger documentation (`/api/docs`), expanded `prisma/seed.ts`, and audited security hardening + reviewer setup flows.
-  - Organized and executed the 100-case adversarial test catalog (`docs/adversarial-test-matrix.md`), adding PostgreSQL `CHECK` constraints, booking `Idempotency-Key` support, `405` handlers, deadlock retry logic, real PostgreSQL trigger rollback proofs, 200-request concurrency stress tests, and Playwright E2E suites.
-  - During initial setup/planning, automated workflow orchestration was explored before adopting a phase-by-phase human-directed TDD pair-programming workflow with verification after every test loop.
-- **Reflection:** *\<Candidate personal reflection to be added in final submission review.\>*
+  - Used **Antigravity (Claude Opus)** as a pair programmer under strict human supervision: I made the architectural, product, QA, and deployment decisions, and the AI wrote most of the code and automated tests following the Red → Green → Refactor rules in [`AGENTS.md`](./AGENTS.md).
+  - Locked key edge cases upfront in [`ADR-001`](./docs/decisions/ADR-001-protected-event-listing.md)–[`ADR-007`](./docs/decisions/ADR-007-atomic-conditional-update-for-booking-concurrency.md) and tracked test mapping in [`docs/traceability.md`](./docs/traceability.md).
+  - Executed test-first implementation loops across Auth, Event CRUD/Search, transactional booking/cancellation concurrency (`concurrency.db.api.test.ts`), the React + Tailwind SPA, OpenAPI `/api/docs`, adversarial QA (`docs/adversarial-test-matrix.md`), and live Render/Vercel/Neon deployment.
+  - Note on planning history: initial setup explored automated workflow orchestration before adopting phase-by-phase human-directed TDD pair programming (`prompts/` contains the raw unedited AI session logs).
+- **Reflection:**
