@@ -194,4 +194,27 @@ describe('Auth Pages & Protected Routing', () => {
     expect(localStorage.getItem('stagepass_token')).toBeNull();
     expect(localStorage.getItem('stagepass_user')).toBeNull();
   });
+
+  it('automatically logs out and redirects to /login when stagepass:unauthorized fires mid-session (expired token)', async () => {
+    localStorage.setItem('stagepass_token', createValidJwt('USER'));
+    localStorage.setItem(
+      'stagepass_user',
+      JSON.stringify({
+        id: 'user-1',
+        name: 'Alice',
+        email: 'alice@example.com',
+        role: 'USER',
+        createdAt: '2026-06-01T12:00:00.000Z',
+      }),
+    );
+
+    renderWithRouter('/');
+    expect(await screen.findByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
+
+    window.dispatchEvent(new CustomEvent('stagepass:unauthorized'));
+
+    expect(await screen.findByRole('heading', { name: /sign in/i })).toBeInTheDocument();
+    expect(localStorage.getItem('stagepass_token')).toBeNull();
+    expect(localStorage.getItem('stagepass_user')).toBeNull();
+  });
 });
