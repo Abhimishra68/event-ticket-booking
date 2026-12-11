@@ -1,9 +1,9 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
-import { apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client';
+import { ApiError, apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client';
 import { AuthProvider } from '../context/AuthContext';
 import type { EventDto } from '../types/api';
 import { AdminDashboardPage } from './AdminDashboardPage';
@@ -74,6 +74,11 @@ function seedSession(role: 'USER' | 'ADMIN') {
   );
 }
 
+function PathObserver() {
+  const location = useLocation();
+  return <output data-testid="current-pathname">{location.pathname}</output>;
+}
+
 function renderAdminPage() {
   return render(
     <MemoryRouter>
@@ -90,20 +95,29 @@ describe('AdminDashboardPage', () => {
     localStorage.clear();
   });
 
-  it('hides Admin link and blocks /admin route for normal USER role', async () => {
+  it('hides all admin controls from normal users and redirects /admin back to /', async () => {
     seedSession('USER');
-    vi.mocked(apiClient.listEvents).mockResolvedValueOnce([]);
+    vi.mocked(apiClient.listEvents).mockResolvedValueOnce([ACTIVE_EVENT]);
 
     render(
       <MemoryRouter initialEntries={['/admin']}>
         <AuthProvider>
           <AppRoutes />
+          <PathObserver />
         </AuthProvider>
       </MemoryRouter>,
     );
 
     expect(await screen.findByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
+    expect(screen.getByTestId('current-pathname')).toHaveTextContent('/');
     expect(screen.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: /admin event management/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create event/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add seats/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
   });
 
   it('toggles Include Past Events to fetch past non-deleted events', async () => {
@@ -123,6 +137,49 @@ describe('AdminDashboardPage', () => {
       expect(apiClient.listEvents).toHaveBeenCalledWith({ includePast: true });
     });
     expect(await screen.findByText('Archive Past Show')).toBeInTheDocument();
+  });
+
+  it('validates event inputs per backend rules and displays 409 duplicate-code errors directly on the Event Code field', async () => {
+    const user = userEvent.setup();
+    seedSession('ADMIN');
+    vi.mocked(apiClient.listEvents).mockResolvedValueOnce([ACTIVE_EVENT]);
+
+    renderAdminPage();
+    await screen.findByText('Admin Managed Summit');
+
+    await user.click(screen.getByRole('button', { name: /create event/i }));
+
+    // Client-side validation matching backend rules (empty fields, negative price, fractional seats)
+    await user.type(screen.getByLabelText(/event code/i), 'ADM-2027');
+    await user.type(screen.getByLabelText(/event name/i), 'Duplicate Test');
+    await user.type(screen.getByLabelText(/venue/i), 'Main Hall');
+    await user.type(screen.getByLabelText(/date & time/i), '2027-10-20T09:30');
+    await user.type(screen.getByLabelText(/ticket price/i), '-50');
+    await user.type(screen.getByLabelText(/seats available/i), '12.5');
+    await user.click(screen.getByRole('button', { name: /save event/i }));
+
+    expect(apiClient.createEvent).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/ticket price/i)).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText(/seats available/i)).toHaveAttribute('aria-invalid', 'true');
+
+    // Fix client fields and assert server 409 duplicate code attaches directly to Event Code field
+    const priceInput = screen.getByLabelText(/ticket price/i);
+    await user.clear(priceInput);
+    await user.type(priceInput, '1200');
+    const seatsInput = screen.getByLabelText(/seats available/i);
+    await user.clear(seatsInput);
+    await user.type(seatsInput, '20');
+
+    vi.mocked(apiClient.createEvent).mockRejectedValueOnce(
+      new ApiError(409, 'CONFLICT', 'Event with code "ADM-2027" already exists'),
+    );
+    await user.click(screen.getByRole('button', { name: /save event/i }));
+
+    const codeInput = screen.getByLabelText(/event code/i);
+    await waitFor(() => {
+      expect(codeInput).toHaveAttribute('aria-invalid', 'true');
+    });
+    expect(codeInput).toHaveAccessibleDescription(/event with code "ADM-2027" already exists/i);
   });
 
   it('creates an event and edits event metadata with read-only seats (ADR-003)', async () => {
@@ -212,7 +269,7 @@ describe('AdminDashboardPage', () => {
     expect(await screen.findByText('Updated Tech Summit')).toBeInTheDocument();
   });
 
-  it('validates add-seats whole integer >= 1 and soft-deletes event showing cancelled count (ADR-002)', async () => {
+  it('validates add-seats whole integer >= 1 and confirms soft-delete with ADR-002 booking impact explanation', async () => {
     const user = userEvent.setup();
     seedSession('ADMIN');
     vi.mocked(apiClient.listEvents).mockResolvedValueOnce([ACTIVE_EVENT]);
@@ -248,13 +305,31 @@ describe('AdminDashboardPage', () => {
     });
     expect(await screen.findByText(/75/)).toBeInTheDocument();
 
+    // Clicking Delete opens ADR-002 confirmation explaining impact on confirmed bookings
     await user.click(screen.getByRole('button', { name: /^delete$/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/confirmed bookings/i);
+    expect(dialog).toHaveTextContent(/cancelled/i);
+    expect(dialog).toHaveTextContent(/history/i);
+    expect(apiClient.deleteEvent).not.toHaveBeenCalled();
+
+    // Dismiss keeps event untouched
+    await user.click(screen.getByRole('button', { name: /keep event/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(apiClient.deleteEvent).not.toHaveBeenCalled();
+
+    // Confirming soft-delete calls deleteEvent and displays cancelled count
+    await user.click(screen.getByRole('button', { name: /^delete$/i }));
+    await user.click(screen.getByRole('button', { name: /confirm delete/i }));
 
     await waitFor(() => {
       expect(apiClient.deleteEvent).toHaveBeenCalledWith(ACTIVE_EVENT.id);
     });
 
     await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(screen.queryByText('Admin Managed Summit')).not.toBeInTheDocument();
     });
     expect(screen.getByRole('status')).toHaveTextContent(/2 confirmed booking/i);
