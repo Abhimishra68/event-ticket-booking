@@ -1,0 +1,79 @@
+# Requirements Traceability Matrix
+
+This document maps every requirement from the Incubyte *"TDD Kata: Event Ticket Booking System"* specification and `AGENTS.md` to its Architecture Decision Record (ADR), planned automated tests, and verification status.
+
+> **Status Legend:** `Planned` | `In Progress (RED)` | `Covered (GREEN)`
+
+---
+
+## 1. Authentication & Role-Based Access Control (RBAC)
+
+| Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
+|---|---|---|---|---|
+| REQ-AUTH-01 | `POST /api/auth/register` registers a user (`name`, `email`, `password`) with bcrypt-hashed password and always assigns role `USER` (never `ADMIN`, ignoring/rejecting self-assigned role) | ADR-006 | Unit (`auth.service.test.ts`): hashes password, forces `USER` role; API (`auth.api.test.ts`): `201` on valid signup, ignores/rejects `"role":"ADMIN"`, `400` on invalid input | Planned |
+| REQ-AUTH-02 | Duplicate email registration is rejected cleanly | ADR-006 | Unit (`auth.service.test.ts`) & API (`auth.api.test.ts`): `409 Conflict` when registering an existing email (case-insensitive normalized) | Planned |
+| REQ-AUTH-03 | `POST /api/auth/login` verifies credentials and returns JWT | ADR-006 | Unit (`auth.service.test.ts`) & API (`auth.api.test.ts`): `200` with valid JWT containing `sub` and `role`; `401` on wrong password or unknown email | Planned |
+| REQ-AUTH-04 | Protected endpoints reject missing/malformed/expired JWT with `401` | ADR-001, ADR-006 | API (`auth.middleware.test.ts` / endpoint specs): `401` across all protected event and booking endpoints | Planned |
+| REQ-AUTH-05 | Admin-only endpoints reject `USER` role with `403` | ADR-006 | API (`events.api.test.ts`): `403` for `USER` on `POST /api/events`, `PUT /api/events/:id`, `DELETE /api/events/:id`, `POST /api/events/:id/add-seats`, and `?includePast=true` | Planned |
+| REQ-AUTH-06 | Auth endpoints enforce rate limiting | — | API (`security.api.test.ts`): triggers `429` after exceeding configured auth rate-limit threshold (when enabled in middleware test) | Planned |
+
+---
+
+## 2. Event Model & Management API
+
+| Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
+|---|---|---|---|---|
+| REQ-EVT-01 | Event stores all 8 required fields: `id`, unique normalized `code` (trimmed, uppercase), `name`, `venue`, `category`, `startsAt` (UTC), safe `ticketPrice` (integer minor units / Decimal, never float), `seatsAvailable` (`>= 0`) | — | Unit (`event.service.test.ts`): code normalization, price validation/precision, non-negative seats; API (`events.api.test.ts`): `POST /api/events` returns `201` with normalized fields | Planned |
+| REQ-EVT-02 | `POST /api/events` (Admin) creates a new event and rejects duplicate `code` with `409` (including different casing/whitespace like `" evt-1 "`) | ADR-002, ADR-006 | Unit (`event.service.test.ts`) & API (`events.api.test.ts`): `409` on duplicate code, including against soft-deleted events | Planned |
+| REQ-EVT-03 | `GET /api/events` (Protected) lists only upcoming (`startsAt > now()` UTC), non-deleted events ordered by `startsAt ASC`; Admin `?includePast=true` lists past non-deleted events too | ADR-001, ADR-004 | Unit (`event.service.test.ts`) & API (`events.api.test.ts`): excludes past and soft-deleted events by default; `403` if non-admin passes `includePast=true` | Planned |
+| REQ-EVT-04 | `GET /api/events/search` (Protected) searches upcoming events by `name` (partial, case-insensitive), `venue` (partial, case-insensitive), `category` (exact, case-insensitive), inclusive UTC date range (`from`/`to`, normalizing date-only `to` to end-of-day), and inclusive price range (`minPrice`/`maxPrice`), rejecting inverted ranges with `400` | ADR-005, ADR-006 | Unit (`event.service.test.ts`) & API (`events.search.api.test.ts`): tests each filter individually, combined `AND` filters, date-only boundary, price boundary, inverted range `400`, past/deleted exclusion | Planned |
+| REQ-EVT-05 | `PUT /api/events/:id` (Admin) updates event metadata, normalizes `code`, rejects duplicate `code` with `409`, allows editing past events, and rejects `seatsAvailable` in payload with `400` | ADR-003, ADR-004, ADR-006 | Unit (`event.service.test.ts`) & API (`events.api.test.ts`): updates metadata on future and past events, `409` on colliding `code` (allows keeping own `code`), `400` if `seatsAvailable` is sent, `404` if missing/deleted | Planned |
+| REQ-EVT-06 | `DELETE /api/events/:id` (Admin) soft-deletes event (`deletedAt`) and marks all `CONFIRMED` bookings for that event `CANCELLED` atomically | ADR-002 | Unit (`event.service.test.ts`) & API (`events.api.test.ts`): soft-deletes event, excludes from listings/search, flips `CONFIRMED` bookings to `CANCELLED`, preserves booking history in `GET /api/bookings/me`, `404` on second delete | Planned |
+| REQ-EVT-07 | `POST /api/events/:id/add-seats` (Admin) increases `seatsAvailable` by whole number `seats >= 1` and rejects invalid counts (`0`, negative, float, string, missing) with `400` | ADR-003, ADR-006 | Unit (`event.service.test.ts`) & API (`events.api.test.ts`): increments seats atomically, `400` on invalid `seats`, `404` on missing/soft-deleted event | Planned |
+
+---
+
+## 3. Booking, Pricing Snapshot, Cancellation & Concurrency Rules
+
+| Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
+|---|---|---|---|---|
+| REQ-BKG-01 | `POST /api/events/:id/book` validates `tickets` is whole number `>= 1` and `<= seatsAvailable`; rejects `0`, negative, float, string, `null`, missing (`400`), or `> seatsAvailable` (`409`), leaving `seatsAvailable` completely unchanged | ADR-006 | Unit (`booking.service.test.ts`) & API (`bookings.api.test.ts`): parameterized tests for all invalid ticket inputs confirming DB `seatsAvailable` remains unchanged | Planned |
+| REQ-BKG-02 | Past events (`startsAt <= now()` UTC) and soft-deleted events cannot be booked | ADR-002, ADR-004, ADR-006 | Unit (`booking.service.test.ts`) & API (`bookings.api.test.ts`): `409` for past event (`startsAt <= now()`), `404` for soft-deleted event | Planned |
+| REQ-BKG-03 | Booking stores `userId`, `eventId`, `tickets`, `unitPrice` snapshot, `totalPrice = unitPrice * tickets`, `bookedAt`, and `status = CONFIRMED`; later event price edits never mutate historical bookings | ADR-004 | Unit (`booking.service.test.ts`) & API (`bookings.api.test.ts`): book at price $P_1$, admin updates event to $P_2$, assert `GET /api/bookings/me` still returns $P_1$ and $P_1 \times \text{tickets}$ | Planned |
+| REQ-BKG-04 | **Concurrency (Booking):** Atomic conditional `UPDATE ... WHERE id = ? AND seats_available >= n AND starts_at > NOW() AND deleted_at IS NULL` prevents overselling under parallel load | — | Concurrency Integration (`concurrency.api.test.ts`): fire 20 concurrent booking requests for an event with limited seats (e.g., 5 seats); verify total confirmed tickets `<= 5`, `seatsAvailable >= 0`, exact success/409 counts | Planned |
+| REQ-BKG-05 | `GET /api/bookings/me` returns only the logged-in user's bookings with event details | ADR-002 | Unit (`booking.service.test.ts`) & API (`bookings.api.test.ts`): returns user's own bookings (including `CANCELLED` ones from deleted events), never leaks other users' bookings | Planned |
+| REQ-BKG-06 | `POST /api/bookings/:id/cancel` allows owner only (`403` for other users/admins who don't own it), only before event starts (`409` if `startsAt <= now()`), marks `CANCELLED`, returns tickets to `seatsAvailable`, and rejects double cancel (`409`) | ADR-006 | Unit (`booking.service.test.ts`) & API (`bookings.api.test.ts`): owner cancels before start (`200`, seats restored), non-owner gets `403`, post-start gets `409`, second cancel gets `409` without extra seats | Planned |
+| REQ-BKG-07 | **Concurrency (Cancellation):** Atomic `WHERE id = ? AND status = 'CONFIRMED'` prevents double refund under parallel cancel requests | — | Concurrency Integration (`concurrency.api.test.ts`): fire 10 concurrent cancel requests for the same booking; verify exactly 1 succeeds (`200`), 9 return `409`, and seats are restored only once | Planned |
+
+---
+
+## 4. Security & Error Handling Baseline
+
+| Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
+|---|---|---|---|---|
+| REQ-SEC-01 | Centralized domain errors mapped in global error middleware to `{ error: { code, message, details? } }` with zero stack traces leaked | ADR-006 | API (`error-handler.api.test.ts`): verifies uniform error envelope and absence of stack traces in error payloads | Planned |
+| REQ-SEC-02 | `helmet` security headers and strict env-driven CORS allow-list | — | API (`security.api.test.ts`): verifies security headers present and disallowed origin blocked | Planned |
+| REQ-SEC-03 | Strict Zod validation on body, params (UUID/ID format), and query strings | ADR-006 | API (`events.api.test.ts`, `bookings.api.test.ts`): invalid UUID params and unexpected fields return `400` | Planned |
+
+---
+
+## 5. Frontend SPA Requirements (React + Vite + Tailwind)
+
+| Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
+|---|---|---|---|---|
+| REQ-FE-01 | Register & Login screens with client-side validation, API error display, and authenticated routing | ADR-001, ADR-006 | Vitest/RTL (`AuthPages.test.tsx`): validates inputs, displays server error messages, redirects after login/register | Planned |
+| REQ-FE-02 | Upcoming Events Dashboard displaying event details (code, name, venue, category, formatted date/time, price, seats available) | ADR-001 | Vitest/RTL (`EventsDashboard.test.tsx`): renders fetched upcoming events, empty state, and loading/error states | Planned |
+| REQ-FE-03 | Search & Filter UI supporting `name`, `venue`, `category`, date range (`from`/`to`), and price range (`minPrice`/`maxPrice`) | ADR-005 | Vitest/RTL (`EventSearchFilters.test.tsx`): triggers `/api/events/search` with filter params and renders matching events, plus reset filters | Planned |
+| REQ-FE-04 | Book flow with ticket quantity selector; **"Book" button disabled** when `seatsAvailable === 0` (sold out) or event has already started | ADR-004 | Vitest/RTL (`EventCard.test.tsx`, `BookModal.test.tsx`): asserts disabled state on sold-out & past events, quantity validation (`1..seatsAvailable`), and optimistic/refetched seat update | Planned |
+| REQ-FE-05 | "My Bookings" page showing user's bookings with **"Cancel" button** shown **only** when `status === 'CONFIRMED'` and event has not started | ADR-002, ADR-006 | Vitest/RTL (`MyBookingsPage.test.tsx`): shows Cancel button only on cancellable bookings; hides on `CANCELLED` or past events; updates UI after cancel | Planned |
+| REQ-FE-06 | Admin UI (accessible/visible only to `ADMIN` role) to create, edit (read-only seats), delete events, and add seats | ADR-002, ADR-003, ADR-004 | Vitest/RTL (`AdminDashboard.test.tsx`): hidden/blocked for `USER`; admin can create, update, soft-delete, add seats, and toggle past events (`?includePast=true`) | Planned |
+| REQ-FE-07 | Responsive layout (mobile, tablet, desktop) and accessible semantic controls | — | Playwright E2E (`e2e/responsive.spec.ts`): verifies desktop & mobile viewports, accessible labels/roles, and captures README screenshots | Planned |
+
+---
+
+## 6. End-to-End (Playwright) Full-Stack Journeys
+
+| Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
+|---|---|---|---|---|
+| REQ-E2E-01 | User registers, logs in, browses upcoming events, filters search results, books tickets, verifies reduced seats, views "My Bookings", and cancels booking with seats restored | ADR-001, ADR-005, ADR-006 | Playwright (`e2e/user-booking-flow.spec.ts`): full browser flow against live Express + PostgreSQL + Vite SPA | Planned |
+| REQ-E2E-02 | Admin logs in, creates event, updates details, adds seats, verifies changes as user, and deletes event confirming user's booking transitions to `CANCELLED` | ADR-002, ADR-003, ADR-004 | Playwright (`e2e/admin-event-lifecycle.spec.ts`): full admin CRUD + user booking impact flow | Planned |
