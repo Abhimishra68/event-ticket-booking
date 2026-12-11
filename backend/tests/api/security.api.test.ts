@@ -125,6 +125,47 @@ describe('Security, Headers, CORS, and Rate Limiting API', () => {
     expect(JSON.stringify(res.body)).not.toContain('stack');
   });
 
+  it('TC83 – enforces 100kb JSON payload limit on event/booking endpoints and field max-length limits', async () => {
+    const app = createSecurityTestApp(false);
+    const adminToken = jwt.sign(
+      { sub: '22222222-2222-4222-8222-222222222222', email: 'admin@example.com', role: 'ADMIN' },
+      'security-test-jwt-secret',
+      { expiresIn: '1h' },
+    );
+
+    const hugeEventBody = {
+      code: 'HUGE-01',
+      name: 'Oversized Event',
+      venue: 'Big Hall',
+      category: 'CONCERT',
+      startsAt: '2027-08-01T18:00:00.000Z',
+      ticketPricePaise: 50000,
+      seatsAvailable: 50,
+      extra: 'z'.repeat(150 * 1024),
+    };
+    const hugeEventRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send(hugeEventBody);
+    expect(hugeEventRes.status).toBe(413);
+    expect(hugeEventRes.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+
+    const longNameRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: 'A'.repeat(65),
+        name: 'B'.repeat(201),
+        venue: 'C'.repeat(201),
+        category: 'CONCERT',
+        startsAt: '2027-08-01T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 50,
+      });
+    expect(longNameRes.status).toBe(400);
+    expect(longNameRes.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('redacts internal details and stack traces on unhandled 500 errors even in production', async () => {
     const originalNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';

@@ -9,6 +9,8 @@ const TEST_EMAIL_DOMAIN = '@evttest.local';
 const FUTURE_DATE_ISO = '2027-08-20T18:00:00.000Z';
 const PAST_DATE_ISO = '2020-02-15T10:00:00.000Z';
 
+jest.setTimeout(20000);
+
 describe('Admin Events Real PostgreSQL Integration API', () => {
   const prisma = getPrismaClient();
   const jwtSecret = process.env.JWT_SECRET ?? 'dev-only-fallback-secret';
@@ -151,6 +153,67 @@ describe('Admin Events Real PostgreSQL Integration API', () => {
 
     expect(badRes.status).toBe(400);
     expect(badRes.body.error.code).toBe('VALIDATION_ERROR');
+
+    // TC16 preservation + TC18/19/20 invalid payloads + TC21 ADR-004 past event policy
+    const original = await prisma.event.findUniqueOrThrow({
+      where: { code: `${TEST_CODE_PREFIX}ROCK-1` },
+    });
+    expect(original.name).toBe('Rock Night');
+
+    const missingFieldsRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: `${TEST_CODE_PREFIX}MISSING` });
+    expect(missingFieldsRes.status).toBe(400);
+
+    const negativePriceRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}NEGP`,
+        name: 'Negative Price',
+        venue: 'Hall',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: -500,
+        seatsAvailable: 10,
+      });
+    expect(negativePriceRes.status).toBe(400);
+
+    const zeroSeatsCreateRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}SOLDOUT-INIT`,
+        name: 'Zero Initial Seats Event',
+        venue: 'Hall',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 0,
+      });
+    expect(zeroSeatsCreateRes.status).toBe(201);
+
+    const pastCreateRes = await request(app)
+      .post('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}ARCHIVE-PAST`,
+        name: 'Archive Past Event',
+        venue: 'Hall',
+        category: 'CONFERENCE',
+        startsAt: PAST_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 10,
+      });
+    expect(pastCreateRes.status).toBe(201);
+
+    const listUpcomingRes = await request(app)
+      .get('/api/events')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect((listUpcomingRes.body as Array<{ id: string }>).map((e) => e.id)).not.toContain(
+      pastCreateRes.body.id,
+    );
   });
 
   it('enforces DB unique constraint on concurrent duplicate event creation (one 201, one 409)', async () => {
@@ -474,5 +537,99 @@ describe('Admin Events Real PostgreSQL Integration API', () => {
       const dbEvent = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
       expect(dbEvent.seatsAvailable).toBe(35);
     });
+  });
+
+  it('TC22/TC23/TC27/TC28/TC63/TC81 – protects non-admin mutation denials, preserves bookings across updates & sold-out seat additions, and resists SQL injection', async () => {
+    const adminToken = signToken(
+      '22222222-2222-4222-8222-222222222222',
+      `admin${TEST_EMAIL_DOMAIN}`,
+      'ADMIN',
+    );
+    const holder = await prisma.user.create({
+      data: {
+        name: 'Policy Holder',
+        email: `holder.adv${TEST_EMAIL_DOMAIN}`,
+        passwordHash: 'hashed-for-test',
+        role: 'USER',
+      },
+    });
+    const holderToken = signToken(holder.id, holder.email, 'USER');
+
+    const sqliName = "Live Show'; DROP TABLE bookings; --";
+    const event = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}ADV-META`,
+        name: sqliName,
+        venue: "Main 'Hall'",
+        category: 'CONCERT',
+        startsAt: new Date(FUTURE_DATE_ISO),
+        ticketPricePaise: 50000,
+        seatsAvailable: 0,
+      },
+    });
+    expect(event.name).toBe(sqliName);
+
+    const booking = await prisma.booking.create({
+      data: {
+        userId: holder.id,
+        eventId: event.id,
+        tickets: 2,
+        unitPricePaise: 50000,
+        totalPricePaise: 100000,
+        status: 'CONFIRMED',
+      },
+    });
+
+    // TC23 & TC27: normal user PUT & DELETE return 403 and leave DB event + booking untouched
+    const userPutRes = await request(app)
+      .put(`/api/events/${event.id}`)
+      .set('Authorization', `Bearer ${holderToken}`)
+      .send({
+        code: `${TEST_CODE_PREFIX}HACKED`,
+        name: 'Hacked Name',
+        venue: 'Nowhere',
+        category: 'SPORTS',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 1,
+      });
+    expect(userPutRes.status).toBe(403);
+
+    const userDelRes = await request(app)
+      .delete(`/api/events/${event.id}`)
+      .set('Authorization', `Bearer ${holderToken}`);
+    expect(userDelRes.status).toBe(403);
+
+    // TC28: deleting non-existent ID returns 404 without modifying existing event
+    const missingDelRes = await request(app)
+      .delete('/api/events/99999999-9999-4999-8999-999999999999')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(missingDelRes.status).toBe(404);
+
+    // TC22: admin updates metadata without corrupting existing booking
+    const updateRes = await request(app)
+      .put(`/api/events/${event.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: event.code,
+        name: 'Updated Concert Title',
+        venue: 'Updated Arena',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 90000,
+      });
+    expect(updateRes.status).toBe(200);
+
+    // TC63: adding 50 seats to a 0-seat sold-out event restores availability to 50 without altering historical bookings
+    const addSeatsRes = await request(app)
+      .post(`/api/events/${event.id}/add-seats`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ seats: 50 });
+    expect(addSeatsRes.status).toBe(200);
+    expect(addSeatsRes.body.seatsAvailable).toBe(50);
+
+    const untouchedBooking = await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } });
+    expect(untouchedBooking.status).toBe('CONFIRMED');
+    expect(untouchedBooking.unitPricePaise).toBe(50000);
+    expect(untouchedBooking.totalPricePaise).toBe(100000);
   });
 });

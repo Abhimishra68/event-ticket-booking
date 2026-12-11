@@ -6,6 +6,8 @@ import { disconnectPrisma, getPrismaClient } from '../../src/lib/prisma';
 
 const TEST_DOMAIN = '@dbtest.local';
 
+jest.setTimeout(20000);
+
 describe('Auth Real PostgreSQL Integration API', () => {
   const prisma = getPrismaClient();
   const app = createApp({
@@ -77,6 +79,48 @@ describe('Auth Real PostgreSQL Integration API', () => {
 
     expect(dupRes.status).toBe(409);
     expect(dupRes.body.error.code).toBe('CONFLICT');
+  });
+
+  it('TC02 – enforces PostgreSQL email uniqueness under simultaneous parallel registration requests', async () => {
+    const email = `concurrent.dup${TEST_DOMAIN}`;
+    const [resA, resB] = await Promise.all([
+      request(app).post('/api/auth/register').send({
+        name: 'Parallel User A',
+        email,
+        password: 'Password123',
+      }),
+      request(app).post('/api/auth/register').send({
+        name: 'Parallel User B',
+        email: email.toUpperCase(),
+        password: 'Password123',
+      }),
+    ]);
+
+    expect([resA.status, resB.status].sort((a, b) => a - b)).toEqual([201, 409]);
+
+    const matches = await prisma.user.findMany({ where: { email } });
+    expect(matches).toHaveLength(1);
+  });
+
+  it('TC81 – safely handles SQL injection payloads in registration and login fields', async () => {
+    const maliciousName = "Robert'; DROP TABLE users; --";
+    const email = `sqli.auth${TEST_DOMAIN}`;
+
+    const regRes = await request(app).post('/api/auth/register').send({
+      name: maliciousName,
+      email,
+      password: 'Password123',
+    });
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.name).toBe(maliciousName);
+
+    const sqliLoginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: "' OR '1'='1", password: 'Password123' });
+    expect(sqliLoginRes.status).toBe(400);
+
+    const dbUser = await prisma.user.findUnique({ where: { email } });
+    expect(dbUser?.name).toBe(maliciousName);
   });
 
   it('rejects weak registration input with 400 and does not insert a DB row', async () => {

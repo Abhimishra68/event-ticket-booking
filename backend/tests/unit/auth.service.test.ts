@@ -95,12 +95,48 @@ describe('AuthService', () => {
 
     it.each([
       {
+        caseName: 'missing name field (TC04)',
+        input: { email: 'alice@example.com', password: 'Password123' } as unknown as {
+          name: string;
+          email: string;
+          password: string;
+        },
+      },
+      {
+        caseName: 'missing email field (TC04)',
+        input: { name: 'Alice', password: 'Password123' } as unknown as {
+          name: string;
+          email: string;
+          password: string;
+        },
+      },
+      {
+        caseName: 'missing password field (TC04)',
+        input: { name: 'Alice', email: 'alice@example.com' } as unknown as {
+          name: string;
+          email: string;
+          password: string;
+        },
+      },
+      {
         caseName: 'blank name',
         input: { name: '   ', email: 'alice@example.com', password: 'Password123' },
       },
       {
-        caseName: 'invalid email',
-        input: { name: 'Alice', email: 'not-an-email', password: 'Password123' },
+        caseName: 'malformed email "abc" (TC05)',
+        input: { name: 'Alice', email: 'abc', password: 'Password123' },
+      },
+      {
+        caseName: 'malformed email "abc@" (TC05)',
+        input: { name: 'Alice', email: 'abc@', password: 'Password123' },
+      },
+      {
+        caseName: 'malformed email "abc.com" (TC05)',
+        input: { name: 'Alice', email: 'abc.com', password: 'Password123' },
+      },
+      {
+        caseName: 'empty password (TC06)',
+        input: { name: 'Alice', email: 'alice@example.com', password: '' },
       },
       {
         caseName: 'password shorter than 8 characters',
@@ -114,8 +150,8 @@ describe('AuthService', () => {
         caseName: 'password missing a letter',
         input: { name: 'Alice', email: 'alice@example.com', password: '12345678' },
       },
-    ])('throws ValidationError (400) for $caseName', async ({ input }) => {
-      const { authService } = createAuthService();
+    ])('throws ValidationError (400) for $caseName and persists no user', async ({ input }) => {
+      const { authService, userRepository } = createAuthService();
 
       const promise = authService.register(input);
 
@@ -124,6 +160,7 @@ describe('AuthService', () => {
         statusCode: 400,
         details: expect.arrayContaining([expect.objectContaining({ message: expect.any(String) })]),
       });
+      await expect(userRepository.findByEmail('alice@example.com')).resolves.toBeNull();
     });
   });
 

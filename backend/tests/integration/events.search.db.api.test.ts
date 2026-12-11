@@ -7,6 +7,8 @@ import { disconnectPrisma, getPrismaClient } from '../../src/lib/prisma';
 const TEST_CODE_PREFIX = 'SRCHTEST-';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+jest.setTimeout(20000);
+
 describe('Events Listing & Search Real PostgreSQL Integration API', () => {
   const prisma = getPrismaClient();
   const jwtSecret = process.env.JWT_SECRET ?? 'dev-only-fallback-secret';
@@ -306,5 +308,36 @@ describe('Events Listing & Search Real PostgreSQL Integration API', () => {
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
     }
+  });
+
+  it('TC39/TC40/TC81 – returns empty 200 for unmatched searches, excludes soft-deleted events even on exact match, and resists SQL injection', async () => {
+    await seedRelativeEvents();
+    const userToken = signToken('USER');
+
+    const emptyRes = await request(app)
+      .get('/api/events/search')
+      .query({ name: 'NONEXISTENT_EVENT_XYZ_999' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(emptyRes.status).toBe(200);
+    expect(emptyRes.body).toEqual([]);
+
+    const deletedSearchRes = await request(app)
+      .get('/api/events/search')
+      .query({ name: 'SRCHTEST Deleted Rock Show' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(deletedSearchRes.status).toBe(200);
+    expect(deletedSearchRes.body).toEqual([]);
+
+    const sqliRes = await request(app)
+      .get('/api/events/search')
+      .query({ name: "' OR '1'='1", venue: "'; DROP TABLE events; --" })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(sqliRes.status).toBe(200);
+    expect(sqliRes.body).toEqual([]);
+
+    const countRemaining = await prisma.event.count({
+      where: { code: { startsWith: TEST_CODE_PREFIX } },
+    });
+    expect(countRemaining).toBe(6);
   });
 });

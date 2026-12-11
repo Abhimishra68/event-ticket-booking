@@ -83,6 +83,35 @@ describe('BookingService', () => {
       expect(updatedEvent?.seatsAvailable).toBe(7);
     });
 
+    it('TC56/TC57 – ignores client-supplied booking price overrides and safely rejects extreme quantities', async () => {
+      const { bookingService, eventService, eventRepository } = createBookingTestContext();
+      const event = await eventService.createEvent({
+        code: 'BKG-TRUST-PRICE',
+        name: 'Trusted Price Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: '2026-06-10T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 10,
+      });
+
+      const booking = await bookingService.bookTickets(USER_ID, event.id, {
+        tickets: 2,
+        unitPricePaise: 100,
+        totalPricePaise: 200,
+        ticketPricePaise: 100,
+      });
+
+      expect(booking.unitPricePaise).toBe(50000);
+      expect(booking.totalPricePaise).toBe(100000);
+
+      await expect(
+        bookingService.bookTickets(USER_ID, event.id, { tickets: 999999999999 }),
+      ).rejects.toThrow(ValidationError);
+
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(8);
+    });
+
     it('rejects with ConflictError (409) when tickets exceed seatsAvailable and leaves seats unchanged', async () => {
       const { bookingService, eventService, eventRepository } = createBookingTestContext();
       const event = await eventService.createEvent({

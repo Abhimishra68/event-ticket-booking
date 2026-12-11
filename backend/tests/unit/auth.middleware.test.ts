@@ -75,6 +75,70 @@ describe('Auth & Role Middleware', () => {
       expect((err as UnauthorizedError).statusCode).toBe(401);
     });
 
+    it('TC09 – passes UnauthorizedError (401) when JWT payload claims are tampered', () => {
+      const validToken = jwt.sign(
+        { sub: 'user-1', email: 'a@b.com', role: 'USER' },
+        TEST_SECRET,
+        { expiresIn: '1h' },
+      );
+      const [header, , signature] = validToken.split('.');
+      const tamperedPayload = Buffer.from(
+        JSON.stringify({ sub: 'user-1', email: 'a@b.com', role: 'ADMIN' }),
+      ).toString('base64url');
+      const tamperedToken = `${header}.${tamperedPayload}.${signature}`;
+
+      const req = createMockRequest(`Bearer ${tamperedToken}`);
+      const next = jest.fn() as jest.MockedFunction<NextFunction>;
+
+      authenticate(req, res, next);
+
+      const err = getNextError(next);
+      expect(err).toBeInstanceOf(UnauthorizedError);
+      expect((err as UnauthorizedError).statusCode).toBe(401);
+    });
+
+    it.each([
+      {
+        caseName: 'missing sub claim',
+        payload: { email: 'a@b.com', role: 'USER' },
+      },
+      {
+        caseName: 'missing email claim',
+        payload: { sub: 'user-1', role: 'USER' },
+      },
+      {
+        caseName: 'unexpected role claim (SUPERADMIN)',
+        payload: { sub: 'user-1', email: 'a@b.com', role: 'SUPERADMIN' },
+      },
+    ])('TC12 – passes UnauthorizedError (401) for signed JWT with $caseName', ({ payload }) => {
+      const token = jwt.sign(payload, TEST_SECRET, { expiresIn: '1h' });
+      const req = createMockRequest(`Bearer ${token}`);
+      const next = jest.fn() as jest.MockedFunction<NextFunction>;
+
+      authenticate(req, res, next);
+
+      const err = getNextError(next);
+      expect(err).toBeInstanceOf(UnauthorizedError);
+      expect((err as UnauthorizedError).statusCode).toBe(401);
+    });
+
+    it('TC12 – rejects unsigned alg=none JWT tokens with 401', () => {
+      const unsignedHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString(
+        'base64url',
+      );
+      const payload = Buffer.from(
+        JSON.stringify({ sub: 'user-1', email: 'a@b.com', role: 'ADMIN' }),
+      ).toString('base64url');
+      const req = createMockRequest(`Bearer ${unsignedHeader}.${payload}.`);
+      const next = jest.fn() as jest.MockedFunction<NextFunction>;
+
+      authenticate(req, res, next);
+
+      const err = getNextError(next);
+      expect(err).toBeInstanceOf(UnauthorizedError);
+      expect((err as UnauthorizedError).statusCode).toBe(401);
+    });
+
     it('attaches req.user and calls next() for a valid JWT', () => {
       const token = jwt.sign(
         { sub: 'user-1', email: 'alice@example.com', role: 'USER' },

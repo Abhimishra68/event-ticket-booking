@@ -263,6 +263,114 @@ describe('Bookings Real PostgreSQL Integration API', () => {
     expect(afterSecondBook?.seatsAvailable).toBe(15);
   });
 
+  it('TC47/TC48/TC56/TC57 – books exact remaining seats to zero, blocks sold-out follow-up, ignores client prices, and rejects overflow quantities', async () => {
+    const { token } = await createTestUser('boundary-buyer', 'USER');
+    const event = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}EXACT-5`,
+        name: 'Final Five Seats Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: new Date(Date.now() + 48 * HOUR_MS),
+        ticketPricePaise: 50000,
+        seatsAvailable: 5,
+      },
+    });
+
+    // TC57: huge quantity 999999999999 safely rejected 400
+    const hugeRes = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tickets: 999999999999 });
+    expect(hugeRes.status).toBe(400);
+
+    // TC47 + TC56: book exact 5 seats while sending spoofed lower price fields
+    const exactRes = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tickets: 5, unitPricePaise: 100, totalPricePaise: 500, ticketPricePaise: 100 });
+    expect(exactRes.status).toBe(201);
+    expect(exactRes.body.unitPricePaise).toBe(50000);
+    expect(exactRes.body.totalPricePaise).toBe(250000);
+
+    const afterExact = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(afterExact.seatsAvailable).toBe(0);
+
+    // TC48: booking a sold-out event returns 409 with zero new bookings
+    const soldOutRes = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tickets: 1 });
+    expect(soldOutRes.status).toBe(409);
+
+    const highPriceEvent = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}INT4-OVERFLOW`,
+        name: 'High Price Overflow Event',
+        venue: 'Vault',
+        category: 'CONFERENCE',
+        startsAt: new Date(Date.now() + 48 * HOUR_MS),
+        ticketPricePaise: 2_000_000_000,
+        seatsAvailable: 5,
+      },
+    });
+    const overflowRes = await request(app)
+      .post(`/api/events/${highPriceEvent.id}/book`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tickets: 2 });
+    expect(overflowRes.status).toBe(400);
+    expect(
+      (await prisma.event.findUniqueOrThrow({ where: { id: highPriceEvent.id } })).seatsAvailable,
+    ).toBe(5);
+  });
+
+  it('TC50/TC69 – rejects booking and cancellation at exact startsAt === now timestamp boundary', async () => {
+    const { user, token } = await createTestUser('exact-start', 'USER');
+    const boundaryIso = '2026-06-15T12:00:00.000Z';
+    const boundaryDate = new Date(boundaryIso);
+    const { BookingService } = await import('../../src/services/booking.service');
+    const { PrismaBookingRepository } = await import(
+      '../../src/repositories/prisma-booking.repository'
+    );
+    const fixedClockBookingService = new BookingService(
+      new PrismaBookingRepository(),
+      () => boundaryDate,
+    );
+
+    const event = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}EXACT-BOUND`,
+        name: 'Exact Boundary Event',
+        venue: 'Hall',
+        category: 'THEATRE',
+        startsAt: boundaryDate,
+        ticketPricePaise: 30000,
+        seatsAvailable: 10,
+      },
+    });
+    const booking = await prisma.booking.create({
+      data: {
+        userId: user.id,
+        eventId: event.id,
+        tickets: 2,
+        unitPricePaise: 30000,
+        totalPricePaise: 60000,
+        status: 'CONFIRMED',
+      },
+    });
+
+    await expect(
+      fixedClockBookingService.bookTickets(user.id, event.id, { tickets: 1 }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    await expect(fixedClockBookingService.cancelBooking(user.id, booking.id)).rejects.toMatchObject(
+      { statusCode: 409 },
+    );
+    expect(token).toBeTruthy();
+    expect((await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).seatsAvailable).toBe(
+      10,
+    );
+  });
+
   it('TC53/TC59 – deduplicates parallel double-clicks and sequential retries using Idempotency-Key in PostgreSQL', async () => {
     const { token } = await createTestUser('idemp-user', 'USER');
     const event = await prisma.event.create({
@@ -383,6 +491,14 @@ describe('Bookings Real PostgreSQL Integration API', () => {
       const returnedIds = (meRes.body as Array<{ id: string }>).map((b) => b.id);
       expect(returnedIds).toEqual([aliceBook2.body.id, aliceBook1.body.id]);
       expect(returnedIds).not.toContain(bobBook.body.id);
+
+      // TC74: Spoofing ?userId=<bobId> query parameter still returns ONLY authenticated alice's bookings
+      const bobId = (bobBook.body as { userId: string }).userId;
+      const spoofedMeRes = await request(app)
+        .get(`/api/bookings/me?userId=${bobId}`)
+        .set('Authorization', `Bearer ${aliceToken}`);
+      expect(spoofedMeRes.status).toBe(200);
+      expect((spoofedMeRes.body as Array<{ id: string }>).map((b) => b.id)).toEqual(returnedIds);
 
       for (const item of meRes.body as Array<Record<string, unknown>>) {
         expect(item.userId).toBe(alice.id);
@@ -595,6 +711,64 @@ describe('Bookings Real PostgreSQL Integration API', () => {
 
       const eventAfterSecond = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
       expect(eventAfterSecond.seatsAvailable).toBe(12);
+
+      // TC75: Cancelled booking remains visible in GET /api/bookings/me with status CANCELLED
+      const historyAfterCancel = await request(app)
+        .get('/api/bookings/me')
+        .set('Authorization', `Bearer ${token}`);
+      expect(historyAfterCancel.status).toBe(200);
+      expect(historyAfterCancel.body).toHaveLength(1);
+      expect(historyAfterCancel.body[0]).toMatchObject({
+        id: bookRes.body.id,
+        status: 'CANCELLED',
+        tickets: 4,
+      });
+    });
+
+    it('TC72 – rejects cancellation after event soft-delete with 409 and does not inflate seats or drop history', async () => {
+      const { token: userToken } = await createTestUser('cancel-softdel-user', 'USER');
+      const { token: adminToken } = await createTestUser('cancel-softdel-admin', 'ADMIN');
+
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}SOFTDEL-CANCEL`,
+          name: 'Soft Delete Policy Check',
+          venue: 'Main Arena',
+          category: 'CONCERT',
+          startsAt: new Date(Date.now() + 48 * HOUR_MS),
+          ticketPricePaise: 50000,
+          seatsAvailable: 10,
+        },
+      });
+
+      const bookRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 3 });
+      expect(bookRes.status).toBe(201);
+
+      const deleteRes = await request(app)
+        .delete(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(deleteRes.status).toBe(200);
+
+      const cancelAfterDelete = await request(app)
+        .post(`/api/bookings/${bookRes.body.id}/cancel`)
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(cancelAfterDelete.status).toBe(409);
+
+      const eventAfter = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+      expect(eventAfter.seatsAvailable).toBe(7);
+
+      const historyRes = await request(app)
+        .get('/api/bookings/me')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(historyRes.status).toBe(200);
+      expect(historyRes.body[0]).toMatchObject({
+        id: bookRes.body.id,
+        status: 'CANCELLED',
+        totalPricePaise: 150000,
+      });
     });
   });
 });
