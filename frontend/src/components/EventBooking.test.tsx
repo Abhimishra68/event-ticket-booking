@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -260,5 +260,63 @@ describe('EventCard & BookModal', () => {
     await user.click(screen.getByRole('button', { name: /confirm booking/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not complete booking/i);
     expect(screen.queryByText(/booking confirmed/i)).not.toBeInTheDocument();
+  });
+
+  it('prevents duplicate API requests when Confirm Booking is submitted twice synchronously before re-render', async () => {
+    let resolveBooking!: (value: {
+      id: string;
+      userId: string;
+      eventId: string;
+      tickets: number;
+      unitPricePaise: number;
+      totalPricePaise: number;
+      bookedAt: string;
+      status: 'CONFIRMED';
+    }) => void;
+    vi.mocked(apiClient.bookTickets).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveBooking = resolve;
+        }),
+    );
+
+    render(
+      <MemoryRouter>
+        <BookModal event={BASE_EVENT} onClose={vi.fn()} onBooked={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    const submitButton = screen.getByRole('button', { name: /confirm booking/i });
+    const form = submitButton.closest('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    expect(apiClient.bookTickets).toHaveBeenCalledTimes(1);
+
+    resolveBooking({
+      id: 'bkg-double-1',
+      userId: 'user-1',
+      eventId: BASE_EVENT.id,
+      tickets: 1,
+      unitPricePaise: BASE_EVENT.ticketPricePaise,
+      totalPricePaise: BASE_EVENT.ticketPricePaise,
+      bookedAt: '2026-06-02T12:00:00.000Z',
+      status: 'CONFIRMED',
+    });
+    expect(await screen.findByText(/booking confirmed!/i)).toBeInTheDocument();
+  });
+
+  it('disables Confirm Booking when seatsAvailable reaches zero in an open modal', () => {
+    render(
+      <MemoryRouter>
+        <BookModal
+          event={{ ...BASE_EVENT, seatsAvailable: 0 }}
+          onClose={vi.fn()}
+          onBooked={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('button', { name: /confirm booking|sold out/i })).toBeDisabled();
   });
 });

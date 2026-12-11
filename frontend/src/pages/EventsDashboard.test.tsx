@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -275,6 +275,10 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     await waitFor(() => {
       expect(apiClient.listEvents).toHaveBeenCalledTimes(2);
     });
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/0 seats available/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /confirm booking|sold out/i })).toBeDisabled();
+
     await user.click(screen.getByRole('button', { name: /close booking dialog/i }));
     expect(screen.getAllByText(/0 seats left/i).length).toBeGreaterThanOrEqual(1);
   });
