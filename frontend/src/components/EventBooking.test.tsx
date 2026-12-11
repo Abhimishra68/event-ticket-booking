@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiClient } from '../api/client';
 import type { EventDto } from '../types/api';
 import { BookModal } from './BookModal';
@@ -33,6 +33,10 @@ const BASE_EVENT: EventDto = {
 };
 
 describe('EventCard & BookModal', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('disables Book button with a reason label when sold out or when event has already started', () => {
     const { rerender } = render(
       <EventCard
@@ -146,11 +150,55 @@ describe('EventCard & BookModal', () => {
     await waitFor(() => {
       expect(onBooked).toHaveBeenCalledWith(BASE_EVENT.id, 2);
     });
+    expect(vi.mocked(apiClient.bookTickets).mock.calls).toHaveLength(2);
+    const firstKey = vi.mocked(apiClient.bookTickets).mock.calls[0]?.[2];
+    const retryKey = vi.mocked(apiClient.bookTickets).mock.calls[1]?.[2];
+    expect(typeof firstKey).toBe('string');
+    expect(firstKey?.length).toBeGreaterThan(8);
+    expect(retryKey).toBe(firstKey);
     expect(await screen.findByRole('status')).toHaveTextContent(/booking confirmed/i);
     expect(screen.getByRole('link', { name: /view my bookings/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /done/i }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('generates a fresh Idempotency-Key when ticket quantity changes after an error', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <BookModal event={BASE_EVENT} onClose={vi.fn()} onBooked={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    vi.mocked(apiClient.bookTickets).mockRejectedValueOnce(
+      new ApiError(500, 'INTERNAL_ERROR', 'Temporary glitch'),
+    );
+    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+    await screen.findByRole('alert');
+
+    await user.click(screen.getByRole('button', { name: /increase tickets/i }));
+    vi.mocked(apiClient.bookTickets).mockResolvedValueOnce({
+      id: 'bkg-changed',
+      userId: 'user-1',
+      eventId: BASE_EVENT.id,
+      tickets: 2,
+      unitPricePaise: 100000,
+      totalPricePaise: 200000,
+      status: 'CONFIRMED',
+      bookedAt: '2026-06-01T12:00:00.000Z',
+      cancelledAt: null,
+    });
+    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+
+    await waitFor(() => {
+      expect(vi.mocked(apiClient.bookTickets)).toHaveBeenCalledTimes(2);
+    });
+    const firstKey = vi.mocked(apiClient.bookTickets).mock.calls[0]?.[2];
+    const secondKey = vi.mocked(apiClient.bookTickets).mock.calls[1]?.[2];
+    expect(typeof firstKey).toBe('string');
+    expect(typeof secondKey).toBe('string');
+    expect(secondKey).not.toBe(firstKey);
   });
 
   it('closes BookModal when Escape is pressed', async () => {
