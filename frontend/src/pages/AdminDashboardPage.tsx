@@ -1,4 +1,4 @@
-import { Calendar, MapPin, Pencil, Plus, Ticket, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Calendar, MapPin, Pencil, Plus, Ticket, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApiError, apiClient } from '../api/client';
 import { ALLOWED_CATEGORIES, type EventCategory, type EventDto } from '../types/api';
@@ -24,6 +24,9 @@ interface EventFormState {
   seatsAvailable: string;
 }
 
+type AdminEventField = keyof EventFormState;
+type EventFieldErrors = Partial<Record<AdminEventField, string>>;
+
 function emptyEventForm(): EventFormState {
   return {
     code: '',
@@ -40,6 +43,27 @@ function sortByStartsAtAsc(list: EventDto[]): EventDto[] {
   return [...list].sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
 }
 
+function mapApiFieldToFormField(apiField?: string): AdminEventField | null {
+  switch (apiField) {
+    case 'code':
+      return 'code';
+    case 'name':
+      return 'name';
+    case 'venue':
+      return 'venue';
+    case 'category':
+      return 'category';
+    case 'startsAt':
+      return 'startsAtLocal';
+    case 'ticketPricePaise':
+      return 'priceRupees';
+    case 'seatsAvailable':
+      return 'seatsAvailable';
+    default:
+      return null;
+  }
+}
+
 export function AdminDashboardPage() {
   const [events, setEvents] = useState<EventDto[]>([]);
   const [includePast, setIncludePast] = useState(false);
@@ -50,6 +74,7 @@ export function AdminDashboardPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<EventDto | null>(null);
   const [formState, setFormState] = useState<EventFormState>(emptyEventForm);
+  const [fieldErrors, setFieldErrors] = useState<EventFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [isSavingForm, setIsSavingForm] = useState(false);
 
@@ -58,7 +83,8 @@ export function AdminDashboardPage() {
   const [addSeatsError, setAddSeatsError] = useState<string | null>(null);
   const [isAddingSeats, setIsAddingSeats] = useState(false);
 
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deletingEvent, setDeletingEvent] = useState<EventDto | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const loadEvents = useCallback(async (withPast: boolean) => {
     setIsLoading(true);
@@ -84,6 +110,7 @@ export function AdminDashboardPage() {
   const openCreateModal = () => {
     setEditingEvent(null);
     setFormState(emptyEventForm());
+    setFieldErrors({});
     setFormError(null);
     setIsFormOpen(true);
   };
@@ -103,6 +130,7 @@ export function AdminDashboardPage() {
       priceRupees: paiseToRupeesInput(event.ticketPricePaise),
       seatsAvailable: String(event.seatsAvailable),
     });
+    setFieldErrors({});
     setFormError(null);
     setIsFormOpen(true);
   };
@@ -110,12 +138,48 @@ export function AdminDashboardPage() {
   const closeFormModal = () => {
     setIsFormOpen(false);
     setEditingEvent(null);
+    setFieldErrors({});
     setFormError(null);
+  };
+
+  const updateField = <K extends AdminEventField>(field: K, value: EventFormState[K]) => {
+    setFormState((prev) => ({ ...prev, [field]: value }));
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
+    }
+  };
+
+  const applyServerErrorToForm = (err: unknown, fallbackMessage: string) => {
+    if (!(err instanceof ApiError)) {
+      setFormError(fallbackMessage);
+      return;
+    }
+
+    if (err.status === 409) {
+      setFieldErrors({ code: err.message });
+      setFormError(err.message);
+      return;
+    }
+
+    if (err.details && err.details.length > 0) {
+      const mapped: EventFieldErrors = {};
+      for (const detail of err.details) {
+        const mappedField = mapApiFieldToFormField(detail.field);
+        if (mappedField && !mapped[mappedField]) {
+          mapped[mappedField] = detail.message;
+        }
+      }
+      if (Object.keys(mapped).length > 0) {
+        setFieldErrors(mapped);
+      }
+    }
+    setFormError(err.message);
   };
 
   const handleSaveEvent = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFormError(null);
+    setFieldErrors({});
     setStatusMessage(null);
 
     const code = formState.code.trim().toUpperCase();
@@ -124,24 +188,52 @@ export function AdminDashboardPage() {
     const startsAtIso = dateTimeLocalToUtcIso(formState.startsAtLocal);
     const ticketPricePaise = rupeesToPaise(formState.priceRupees);
 
-    if (!code || code.length > 64) {
-      setFormError('Event code is required (max 64 characters)');
-      return;
+    const nextErrors: EventFieldErrors = {};
+    if (!code) {
+      nextErrors.code = 'Event code is required';
+    } else if (code.length > 64) {
+      nextErrors.code = 'Event code must be at most 64 characters';
     }
-    if (!name || name.length > 200) {
-      setFormError('Event name is required (max 200 characters)');
-      return;
+
+    if (!name) {
+      nextErrors.name = 'Event name is required';
+    } else if (name.length > 200) {
+      nextErrors.name = 'Event name must be at most 200 characters';
     }
-    if (!venue || venue.length > 200) {
-      setFormError('Venue is required (max 200 characters)');
-      return;
+
+    if (!venue) {
+      nextErrors.venue = 'Venue is required';
+    } else if (venue.length > 200) {
+      nextErrors.venue = 'Venue must be at most 200 characters';
     }
+
+    if (!ALLOWED_CATEGORIES.includes(formState.category)) {
+      nextErrors.category = `Category must be one of: ${ALLOWED_CATEGORIES.join(', ')}`;
+    }
+
     if (!startsAtIso) {
-      setFormError('Please provide a valid date and time');
-      return;
+      nextErrors.startsAtLocal = 'Valid event date and time is required';
     }
+
     if (ticketPricePaise === null) {
-      setFormError('Please enter a valid ticket price in rupees (e.g. 499 or 499.50)');
+      nextErrors.priceRupees =
+        'Ticket price must be a non-negative amount in rupees (up to 2 decimals)';
+    }
+
+    let parsedSeats: number | null = null;
+    if (!editingEvent) {
+      const trimmedSeats = formState.seatsAvailable.trim();
+      const candidate = /^\d+$/.test(trimmedSeats) ? Number(trimmedSeats) : NaN;
+      if (!Number.isInteger(candidate) || candidate < 0 || candidate > MAX_PG_INT) {
+        nextErrors.seatsAvailable = `Seats available must be a whole integer between 0 and ${MAX_PG_INT}`;
+      } else {
+        parsedSeats = candidate;
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0 || !startsAtIso || ticketPricePaise === null) {
+      setFieldErrors(nextErrors);
+      setFormError('Please fix the highlighted event details.');
       return;
     }
 
@@ -160,23 +252,17 @@ export function AdminDashboardPage() {
           sortByStartsAtAsc(prev.map((item) => (item.id === updated.id ? updated : item))),
         );
         setStatusMessage(`Updated "${updated.name}".`);
+        window.dispatchEvent(new CustomEvent('stagepass:seats-updated'));
         closeFormModal();
       } catch (err) {
-        if (err instanceof ApiError) {
-          setFormError(err.message);
-        } else {
-          setFormError('Could not update event. Please try again.');
-        }
+        applyServerErrorToForm(err, 'Could not update event. Please try again.');
       } finally {
         setIsSavingForm(false);
       }
       return;
     }
 
-    const trimmedSeats = formState.seatsAvailable.trim();
-    const parsedSeats = /^\d+$/.test(trimmedSeats) ? Number(trimmedSeats) : NaN;
-    if (!Number.isInteger(parsedSeats) || parsedSeats < 0 || parsedSeats > MAX_PG_INT) {
-      setFormError('Seats available must be a whole number 0 or greater');
+    if (parsedSeats === null) {
       return;
     }
 
@@ -193,13 +279,10 @@ export function AdminDashboardPage() {
       });
       setEvents((prev) => sortByStartsAtAsc([...prev, created]));
       setStatusMessage(`Created "${created.name}".`);
+      window.dispatchEvent(new CustomEvent('stagepass:seats-updated'));
       closeFormModal();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setFormError(err.message);
-      } else {
-        setFormError('Could not create event. Please try again.');
-      }
+      applyServerErrorToForm(err, 'Could not create event. Please try again.');
     } finally {
       setIsSavingForm(false);
     }
@@ -234,6 +317,7 @@ export function AdminDashboardPage() {
         sortByStartsAtAsc(prev.map((item) => (item.id === updated.id ? updated : item))),
       );
       setStatusMessage(`Added ${parsed} seat${parsed === 1 ? '' : 's'} to "${updated.name}".`);
+      window.dispatchEvent(new CustomEvent('stagepass:seats-updated'));
       setAddSeatsEvent(null);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -246,26 +330,34 @@ export function AdminDashboardPage() {
     }
   };
 
-  const handleDeleteEvent = async (event: EventDto) => {
+  const handleConfirmDeleteEvent = async () => {
+    if (!deletingEvent) {
+      return;
+    }
+
+    const targetEvent = deletingEvent;
     setPageError(null);
     setStatusMessage(null);
-    setDeletingId(event.id);
+    setIsDeleting(true);
 
     try {
-      const res = await apiClient.deleteEvent(event.id);
-      setEvents((prev) => prev.filter((item) => item.id !== event.id));
+      const res = await apiClient.deleteEvent(targetEvent.id);
+      setEvents((prev) => prev.filter((item) => item.id !== targetEvent.id));
       const count = res.cancelledBookingsCount;
+      setDeletingEvent(null);
       setStatusMessage(
-        `Deleted "${event.name}" and cancelled ${count} confirmed booking${count === 1 ? '' : 's'}.`,
+        `Deleted "${targetEvent.name}" and cancelled ${count} confirmed booking${count === 1 ? '' : 's'}.`,
       );
+      window.dispatchEvent(new CustomEvent('stagepass:seats-updated'));
     } catch (err) {
+      setDeletingEvent(null);
       if (err instanceof ApiError) {
         setPageError(err.message);
       } else {
         setPageError('Could not delete event. Please try again.');
       }
     } finally {
-      setDeletingId(null);
+      setIsDeleting(false);
     }
   };
 
@@ -410,12 +502,12 @@ export function AdminDashboardPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={deletingId === event.id}
-                      onClick={() => void handleDeleteEvent(event)}
+                      disabled={isDeleting && deletingEvent?.id === event.id}
+                      onClick={() => setDeletingEvent(event)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-60"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      {deletingId === event.id ? 'Deleting...' : 'Delete'}
+                      Delete
                     </button>
                   </div>
                 </div>
@@ -473,10 +565,19 @@ export function AdminDashboardPage() {
                     id="admin-code"
                     type="text"
                     value={formState.code}
-                    onChange={(e) => setFormState((prev) => ({ ...prev, code: e.target.value }))}
+                    aria-invalid={fieldErrors.code ? 'true' : undefined}
+                    aria-describedby={fieldErrors.code ? 'admin-code-error' : undefined}
+                    onChange={(e) => updateField('code', e.target.value)}
                     placeholder="CONCERT-2027"
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm text-slate-900 ${
+                      fieldErrors.code ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300'
+                    }`}
                   />
+                  {fieldErrors.code && (
+                    <p id="admin-code-error" className="mt-1 text-xs font-medium text-rose-600">
+                      {fieldErrors.code}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -489,13 +590,14 @@ export function AdminDashboardPage() {
                   <select
                     id="admin-category"
                     value={formState.category}
-                    onChange={(e) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        category: e.target.value as EventCategory,
-                      }))
-                    }
-                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    aria-invalid={fieldErrors.category ? 'true' : undefined}
+                    aria-describedby={fieldErrors.category ? 'admin-category-error' : undefined}
+                    onChange={(e) => updateField('category', e.target.value as EventCategory)}
+                    className={`mt-1 block w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 ${
+                      fieldErrors.category
+                        ? 'border-rose-400 focus:ring-rose-500'
+                        : 'border-slate-300'
+                    }`}
                   >
                     {ALLOWED_CATEGORIES.map((category) => (
                       <option key={category} value={category}>
@@ -503,6 +605,11 @@ export function AdminDashboardPage() {
                       </option>
                     ))}
                   </select>
+                  {fieldErrors.category && (
+                    <p id="admin-category-error" className="mt-1 text-xs font-medium text-rose-600">
+                      {fieldErrors.category}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -514,10 +621,19 @@ export function AdminDashboardPage() {
                   id="admin-name"
                   type="text"
                   value={formState.name}
-                  onChange={(e) => setFormState((prev) => ({ ...prev, name: e.target.value }))}
+                  aria-invalid={fieldErrors.name ? 'true' : undefined}
+                  aria-describedby={fieldErrors.name ? 'admin-name-error' : undefined}
+                  onChange={(e) => updateField('name', e.target.value)}
                   placeholder="Indie Music Festival"
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm text-slate-900 ${
+                    fieldErrors.name ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300'
+                  }`}
                 />
+                {fieldErrors.name && (
+                  <p id="admin-name-error" className="mt-1 text-xs font-medium text-rose-600">
+                    {fieldErrors.name}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -528,10 +644,19 @@ export function AdminDashboardPage() {
                   id="admin-venue"
                   type="text"
                   value={formState.venue}
-                  onChange={(e) => setFormState((prev) => ({ ...prev, venue: e.target.value }))}
+                  aria-invalid={fieldErrors.venue ? 'true' : undefined}
+                  aria-describedby={fieldErrors.venue ? 'admin-venue-error' : undefined}
+                  onChange={(e) => updateField('venue', e.target.value)}
                   placeholder="Mumbai Dome"
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm text-slate-900 ${
+                    fieldErrors.venue ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-300'
+                  }`}
                 />
+                {fieldErrors.venue && (
+                  <p id="admin-venue-error" className="mt-1 text-xs font-medium text-rose-600">
+                    {fieldErrors.venue}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -545,11 +670,20 @@ export function AdminDashboardPage() {
                   id="admin-starts-at"
                   type="datetime-local"
                   value={formState.startsAtLocal}
-                  onChange={(e) =>
-                    setFormState((prev) => ({ ...prev, startsAtLocal: e.target.value }))
-                  }
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  aria-invalid={fieldErrors.startsAtLocal ? 'true' : undefined}
+                  aria-describedby={fieldErrors.startsAtLocal ? 'admin-starts-at-error' : undefined}
+                  onChange={(e) => updateField('startsAtLocal', e.target.value)}
+                  className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm text-slate-900 ${
+                    fieldErrors.startsAtLocal
+                      ? 'border-rose-400 focus:ring-rose-500'
+                      : 'border-slate-300'
+                  }`}
                 />
+                {fieldErrors.startsAtLocal && (
+                  <p id="admin-starts-at-error" className="mt-1 text-xs font-medium text-rose-600">
+                    {fieldErrors.startsAtLocal}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -562,12 +696,21 @@ export function AdminDashboardPage() {
                     type="text"
                     inputMode="decimal"
                     value={formState.priceRupees}
-                    onChange={(e) =>
-                      setFormState((prev) => ({ ...prev, priceRupees: e.target.value }))
-                    }
+                    aria-invalid={fieldErrors.priceRupees ? 'true' : undefined}
+                    aria-describedby={fieldErrors.priceRupees ? 'admin-price-error' : undefined}
+                    onChange={(e) => updateField('priceRupees', e.target.value)}
                     placeholder="1200"
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm text-slate-900 ${
+                      fieldErrors.priceRupees
+                        ? 'border-rose-400 focus:ring-rose-500'
+                        : 'border-slate-300'
+                    }`}
                   />
+                  {fieldErrors.priceRupees && (
+                    <p id="admin-price-error" className="mt-1 text-xs font-medium text-rose-600">
+                      {fieldErrors.priceRupees}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -581,12 +724,21 @@ export function AdminDashboardPage() {
                     step={1}
                     disabled={editingEvent !== null}
                     value={formState.seatsAvailable}
-                    onChange={(e) =>
-                      setFormState((prev) => ({ ...prev, seatsAvailable: e.target.value }))
-                    }
+                    aria-invalid={fieldErrors.seatsAvailable ? 'true' : undefined}
+                    aria-describedby={fieldErrors.seatsAvailable ? 'admin-seats-error' : undefined}
+                    onChange={(e) => updateField('seatsAvailable', e.target.value)}
                     placeholder="100"
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                    className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 ${
+                      fieldErrors.seatsAvailable
+                        ? 'border-rose-400 focus:ring-rose-500'
+                        : 'border-slate-300'
+                    }`}
                   />
+                  {fieldErrors.seatsAvailable && (
+                    <p id="admin-seats-error" className="mt-1 text-xs font-medium text-rose-600">
+                      {fieldErrors.seatsAvailable}
+                    </p>
+                  )}
                   {editingEvent && (
                     <p className="mt-1 text-xs text-slate-500">
                       Read-only on edit. Use &ldquo;Add Seats&rdquo; to increase capacity.
@@ -688,6 +840,66 @@ export function AdminDashboardPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {deletingEvent && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-delete-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-50 text-rose-600">
+                  <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 id="admin-delete-dialog-title" className="text-lg font-bold text-slate-900">
+                    Delete Event?
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Deleting{' '}
+                    <span className="font-semibold text-slate-900">{deletingEvent.name}</span> (
+                    {deletingEvent.code}) soft-deletes it from upcoming event listings and
+                    automatically marks all existing confirmed bookings as{' '}
+                    <span className="font-semibold text-slate-800">CANCELLED</span> while preserving
+                    users&apos; booking history (ADR-002).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeletingEvent(null)}
+                aria-label="Close delete confirmation"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeletingEvent(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Keep Event
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => void handleConfirmDeleteEvent()}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-60"
+              >
+                {isDeleting ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
           </div>
         </div>
       )}
