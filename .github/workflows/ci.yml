@@ -77,3 +77,40 @@ jobs:
 
       - name: Run backend test suite
         run: npm test
+
+  frontend-ci:
+    name: Frontend Lint, Typecheck, Tests, and Build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run frontend test suite
+        run: npm test
+
+      - name: Build production SPA bundle
+        run: npm run build
