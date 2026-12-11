@@ -1,10 +1,14 @@
-import { ConflictError } from '../errors/app-error';
+import { ConflictError, NotFoundError } from '../errors/app-error';
 import type {
   EventRecord,
   EventRepository,
   SoftDeleteEventResult,
 } from '../repositories/event.repository';
-import { validateCreateEventInput } from '../validators/event.validator';
+import {
+  validateCreateEventInput,
+  validateEventIdParam,
+  validateUpdateEventInput,
+} from '../validators/event.validator';
 
 export interface CreateEventInput {
   code: string;
@@ -39,10 +43,28 @@ export class EventService {
     return this.eventRepository.create(validated);
   }
 
-  async updateEvent(_id: string, _input: UpdateEventInput): Promise<EventRecord> {
-    void _id;
-    void _input;
-    throw new Error('Not implemented');
+  async updateEvent(id: string, input: UpdateEventInput): Promise<EventRecord> {
+    const eventId = validateEventIdParam(id);
+    const validated = validateUpdateEventInput(input);
+
+    const existing = await this.eventRepository.findById(eventId);
+    if (!existing || existing.deletedAt !== null) {
+      throw new NotFoundError('Event not found');
+    }
+
+    if (validated.code !== existing.code) {
+      const colliding = await this.eventRepository.findByCode(validated.code);
+      if (colliding && colliding.id !== eventId) {
+        throw new ConflictError(`Event with code "${validated.code}" already exists`);
+      }
+    }
+
+    const updated = await this.eventRepository.update(eventId, validated);
+    if (!updated) {
+      throw new NotFoundError('Event not found');
+    }
+
+    return updated;
   }
 
   async deleteEvent(_id: string): Promise<SoftDeleteEventResult> {
