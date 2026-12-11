@@ -124,9 +124,10 @@ export const apiClient = {
     });
   },
 
-  bookTickets(eventId: string, tickets: number): Promise<BookingDto> {
+  bookTickets(eventId: string, tickets: number, idempotencyKey?: string): Promise<BookingDto> {
     return request<BookingDto>(`/events/${eventId}/book`, {
       method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       body: JSON.stringify({ tickets }),
     });
   },

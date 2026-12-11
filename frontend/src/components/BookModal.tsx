@@ -1,11 +1,18 @@
 import { CheckCircle2, Minus, Plus, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, apiClient } from '../api/client';
 import { useToast } from '../context/toast-context';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { BookingDto, EventDto } from '../types/api';
 import { formatEventDateTime, formatInr } from '../utils/format';
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `bkg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 interface BookModalProps {
   event: EventDto;
@@ -19,6 +26,7 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<BookingDto | null>(null);
+  const idempotencyRef = useRef<{ eventId: string; tickets: number; key: string } | null>(null);
 
   useEscapeKey(!isSubmitting, onClose);
 
@@ -48,9 +56,25 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
       return;
     }
 
+    if (
+      !idempotencyRef.current ||
+      idempotencyRef.current.eventId !== event.id ||
+      idempotencyRef.current.tickets !== parsedTickets
+    ) {
+      idempotencyRef.current = {
+        eventId: event.id,
+        tickets: parsedTickets,
+        key: generateIdempotencyKey(),
+      };
+    }
+
     setIsSubmitting(true);
     try {
-      const booking = await apiClient.bookTickets(event.id, parsedTickets);
+      const booking = await apiClient.bookTickets(
+        event.id,
+        parsedTickets,
+        idempotencyRef.current.key,
+      );
       setConfirmedBooking(booking);
       onBooked(event.id, parsedTickets);
       toast.success(

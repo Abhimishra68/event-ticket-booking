@@ -246,7 +246,7 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     await user.click(screen.getByRole('button', { name: /confirm booking/i }));
 
     await waitFor(() => {
-      expect(apiClient.bookTickets).toHaveBeenCalledWith('evt-1', 3);
+      expect(apiClient.bookTickets).toHaveBeenCalledWith('evt-1', 3, expect.any(String));
       expect(apiClient.listEvents).toHaveBeenCalledTimes(2);
     });
 
