@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ConflictError } from '../../src/errors/app-error';
 import type {
   BookingRecord,
   BookingRepository,
@@ -19,6 +20,10 @@ export class InMemoryBookingRepository implements BookingRepository {
     const event = this.eventRepository.getMutableEventForTest(input.eventId);
     if (!event) {
       throw new Error('Event missing in fake store');
+    }
+
+    if (event.seatsAvailable < input.tickets) {
+      throw new ConflictError('Not enough seats available for this event');
     }
 
     event.seatsAvailable -= input.tickets;
