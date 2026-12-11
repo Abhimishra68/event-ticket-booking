@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { AuthController } from './controllers/auth.controller';
 import { BookingController } from './controllers/booking.controller';
 import { EventController } from './controllers/event.controller';
+import { NotFoundError } from './errors/app-error';
 import { createAuthenticateMiddleware } from './middleware/auth.middleware';
 import { errorHandler } from './middleware/error-handler';
 import type { BookingRepository } from './repositories/booking.repository';
@@ -79,15 +80,23 @@ export function createApp(deps: AppDependencies = {}): Express {
   const bookingController = new BookingController(bookingService);
 
   const authenticate = createAuthenticateMiddleware(jwtSecret);
+  const allowedOrigins = corsOrigin
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0 && origin !== '*');
+
+  if (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {
+    app.set('trust proxy', 1);
+  }
 
   app.use(helmet());
   app.use(
     cors({
-      origin: corsOrigin.split(',').map((origin) => origin.trim()),
+      origin: allowedOrigins.length > 0 ? allowedOrigins : false,
       credentials: true,
     }),
   );
-  app.use(express.json());
+  app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/health', healthRouter);
   app.use(
@@ -99,6 +108,9 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.use('/api/events', createEventRouter(eventController, authenticate, bookingController));
   app.use('/api/bookings', createBookingRouter(bookingController, authenticate));
 
+  app.use((_req, _res, next) => {
+    next(new NotFoundError('Route not found'));
+  });
   app.use(errorHandler);
 
   return app;

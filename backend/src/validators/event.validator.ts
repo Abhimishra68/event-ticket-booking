@@ -136,40 +136,30 @@ export function validateUpdateEventInput(input: unknown): UpdateEventRecordInput
   return result.data;
 }
 
+const listEventsQuerySchema = z.object({
+  includePast: z
+    .union([z.boolean(), z.literal('true'), z.literal('false'), z.literal('')], {
+      errorMap: () => ({ message: 'includePast must be "true" or "false"' }),
+    })
+    .optional()
+    .transform((val) => val === true || val === 'true'),
+});
+
 export function validateListEventsQuery(query: unknown): { includePast: boolean } {
-  if (!query || typeof query !== 'object') {
-    return { includePast: false };
+  const normalized = query && typeof query === 'object' ? query : {};
+  const result = listEventsQuerySchema.safeParse(normalized);
+  if (!result.success) {
+    throw new ValidationError('Invalid list events query', mapZodDetails(result.error));
   }
-
-  const raw = (query as Record<string, unknown>).includePast;
-  if (raw === undefined || raw === '') {
-    return { includePast: false };
-  }
-
-  if (raw === true || raw === 'true') {
-    return { includePast: true };
-  }
-
-  if (raw === false || raw === 'false') {
-    return { includePast: false };
-  }
-
-  throw new ValidationError('Invalid list events query', [
-    { field: 'includePast', message: 'includePast must be "true" or "false"' },
-  ]);
+  return result.data;
 }
 
 const DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const NON_NEGATIVE_INT_REGEX = /^\d+$/;
 
-function parseSearchDate(raw: unknown, field: 'from' | 'to'): Date | undefined {
-  if (raw === undefined || raw === null) {
+function parseSearchDate(raw: string | undefined, field: 'from' | 'to', ctx: z.RefinementCtx) {
+  if (raw === undefined) {
     return undefined;
-  }
-  if (typeof raw !== 'string') {
-    throw new ValidationError('Invalid search query', [
-      { field, message: `${field} must be a valid ISO-8601 date or YYYY-MM-DD string` },
-    ]);
   }
 
   const trimmed = raw.trim();
@@ -192,38 +182,47 @@ function parseSearchDate(raw: unknown, field: 'from' | 'to'): Date | undefined {
       parsed.getUTCMonth() !== month - 1 ||
       parsed.getUTCDate() !== day
     ) {
-      throw new ValidationError('Invalid search query', [
-        { field, message: `${field} is not a valid calendar date` },
-      ]);
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: `${field} is not a valid calendar date`,
+      });
+      return z.NEVER;
     }
     return parsed;
   }
 
   const parsed = parseStrictIsoDateTime(trimmed);
   if (!parsed) {
-    throw new ValidationError('Invalid search query', [
-      { field, message: `${field} must be a valid ISO-8601 date` },
-    ]);
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [field],
+      message: `${field} must be a valid ISO-8601 date`,
+    });
+    return z.NEVER;
   }
   return parsed;
 }
 
-function parseNonNegativeInt(raw: unknown, field: 'minPrice' | 'maxPrice'): number | undefined {
-  if (raw === undefined || raw === null) {
+function parseNonNegativeInt(
+  raw: string | number | undefined,
+  field: 'minPrice' | 'maxPrice',
+  ctx: z.RefinementCtx,
+): number | undefined {
+  if (raw === undefined) {
     return undefined;
   }
+
   if (typeof raw === 'number') {
     if (!Number.isInteger(raw) || raw < 0 || raw > MAX_PG_INT) {
-      throw new ValidationError('Invalid search query', [
-        { field, message: `${field} must be a non-negative 32-bit integer (paise)` },
-      ]);
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: `${field} must be a non-negative 32-bit integer (paise)`,
+      });
+      return z.NEVER;
     }
     return raw;
-  }
-  if (typeof raw !== 'string') {
-    throw new ValidationError('Invalid search query', [
-      { field, message: `${field} must be a non-negative whole integer (paise)` },
-    ]);
   }
 
   const trimmed = raw.trim();
@@ -231,80 +230,99 @@ function parseNonNegativeInt(raw: unknown, field: 'minPrice' | 'maxPrice'): numb
     return undefined;
   }
   if (!NON_NEGATIVE_INT_REGEX.test(trimmed)) {
-    throw new ValidationError('Invalid search query', [
-      { field, message: `${field} must be a non-negative whole integer (paise)` },
-    ]);
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [field],
+      message: `${field} must be a non-negative whole integer (paise)`,
+    });
+    return z.NEVER;
   }
 
   const value = Number(trimmed);
   if (!Number.isSafeInteger(value) || value > MAX_PG_INT) {
-    throw new ValidationError('Invalid search query', [
-      { field, message: `${field} exceeds maximum supported integer range` },
-    ]);
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [field],
+      message: `${field} exceeds maximum supported integer range`,
+    });
+    return z.NEVER;
   }
   return value;
 }
 
-function parseOptionalTrimmedText(raw: unknown, field: string): string | undefined {
-  if (raw === undefined || raw === null) {
-    return undefined;
-  }
-  if (typeof raw !== 'string') {
-    throw new ValidationError('Invalid search query', [
-      { field, message: `${field} must be a string` },
-    ]);
-  }
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
+const optionalTrimmedTextSchema = z
+  .string()
+  .trim()
+  .max(200, 'Search query must be at most 200 characters')
+  .optional()
+  .transform((val) => (val && val.length > 0 ? val : undefined));
+
+const searchEventsQuerySchema = z
+  .object({
+    name: optionalTrimmedTextSchema,
+    venue: optionalTrimmedTextSchema,
+    category: optionalTrimmedTextSchema,
+    from: z.string().optional(),
+    to: z.string().optional(),
+    minPrice: z.union([z.string(), z.number()]).optional(),
+    maxPrice: z.union([z.string(), z.number()]).optional(),
+  })
+  .transform((raw, ctx): EventSearchFilter => {
+    let category: AllowedEventCategory | undefined;
+    if (raw.category !== undefined) {
+      const upper = raw.category.toUpperCase();
+      if (!(ALLOWED_EVENT_CATEGORIES as readonly string[]).includes(upper)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['category'],
+          message: `category must be one of: ${ALLOWED_EVENT_CATEGORIES.join(', ')}`,
+        });
+        return z.NEVER;
+      }
+      category = upper as AllowedEventCategory;
+    }
+
+    const from = parseSearchDate(raw.from, 'from', ctx);
+    const to = parseSearchDate(raw.to, 'to', ctx);
+    const minPricePaise = parseNonNegativeInt(raw.minPrice, 'minPrice', ctx);
+    const maxPricePaise = parseNonNegativeInt(raw.maxPrice, 'maxPrice', ctx);
+
+    return {
+      name: raw.name,
+      venue: raw.venue,
+      category,
+      from,
+      to,
+      minPricePaise,
+      maxPricePaise,
+    };
+  })
+  .superRefine((filter, ctx) => {
+    if (filter.from && filter.to && filter.from.getTime() > filter.to.getTime()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['from'],
+        message: 'from date must not be after to date',
+      });
+    }
+    if (
+      filter.minPricePaise !== undefined &&
+      filter.maxPricePaise !== undefined &&
+      filter.minPricePaise > filter.maxPricePaise
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['minPrice'],
+        message: 'minPrice must not exceed maxPrice',
+      });
+    }
+  });
 
 export function validateEventSearchQuery(query: unknown): EventSearchFilter {
-  if (!query || typeof query !== 'object') {
-    return {};
+  const normalized = query && typeof query === 'object' ? query : {};
+  const result = searchEventsQuerySchema.safeParse(normalized);
+  if (!result.success) {
+    throw new ValidationError('Invalid search query', mapZodDetails(result.error));
   }
-
-  const raw = query as Record<string, unknown>;
-  const name = parseOptionalTrimmedText(raw.name, 'name');
-  const venue = parseOptionalTrimmedText(raw.venue, 'venue');
-
-  let category: AllowedEventCategory | undefined;
-  const rawCategory = parseOptionalTrimmedText(raw.category, 'category');
-  if (rawCategory !== undefined) {
-    const upper = rawCategory.toUpperCase();
-    if (!(ALLOWED_EVENT_CATEGORIES as readonly string[]).includes(upper)) {
-      throw new ValidationError('Invalid search query', [
-        {
-          field: 'category',
-          message: `category must be one of: ${ALLOWED_EVENT_CATEGORIES.join(', ')}`,
-        },
-      ]);
-    }
-    category = upper as AllowedEventCategory;
-  }
-
-  const from = parseSearchDate(raw.from, 'from');
-  const to = parseSearchDate(raw.to, 'to');
-  if (from && to && from.getTime() > to.getTime()) {
-    throw new ValidationError('Invalid search query', [
-      { field: 'from', message: 'from date must not be after to date' },
-    ]);
-  }
-
-  const minPricePaise = parseNonNegativeInt(raw.minPrice, 'minPrice');
-  const maxPricePaise = parseNonNegativeInt(raw.maxPrice, 'maxPrice');
-  if (minPricePaise !== undefined && maxPricePaise !== undefined && minPricePaise > maxPricePaise) {
-    throw new ValidationError('Invalid search query', [
-      { field: 'minPrice', message: 'minPrice must not exceed maxPrice' },
-    ]);
-  }
-
-  return {
-    name,
-    venue,
-    category,
-    from,
-    to,
-    minPricePaise,
-    maxPricePaise,
-  };
+  return result.data;
 }

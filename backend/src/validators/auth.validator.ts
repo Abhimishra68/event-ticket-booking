@@ -17,6 +17,7 @@ export const registerBodySchema = z.object({
   password: z
     .string({ required_error: 'Password is required' })
     .min(8, 'Password must be at least 8 characters and include a letter and a number')
+    .max(128, 'Password must be at most 128 characters')
     .regex(/[A-Za-z]/, 'Password must include at least one letter')
     .regex(/\d/, 'Password must include at least one number'),
 });
@@ -26,8 +27,12 @@ export const loginBodySchema = z.object({
     .string({ required_error: 'Email is required' })
     .trim()
     .toLowerCase()
-    .email('A valid email address is required'),
-  password: z.string({ required_error: 'Password is required' }).min(1, 'Password is required'),
+    .email('A valid email address is required')
+    .max(255, 'Email is too long'),
+  password: z
+    .string({ required_error: 'Password is required' })
+    .min(1, 'Password is required')
+    .max(128, 'Password is too long'),
 });
 
 export type ValidatedRegisterInput = z.infer<typeof registerBodySchema>;

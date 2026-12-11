@@ -31,7 +31,9 @@ export function createAuthenticateMiddleware(jwtSecret: string): RequestHandler 
     }
 
     try {
-      const decoded = jwt.verify(token, jwtSecret) as JwtTokenPayload;
+      const decoded = jwt.verify(token, jwtSecret, {
+        algorithms: ['HS256'],
+      }) as JwtTokenPayload;
       if (
         typeof decoded !== 'object' ||
         typeof decoded.sub !== 'string' ||

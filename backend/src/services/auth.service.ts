@@ -99,7 +99,7 @@ export class AuthService {
     const token = jwt.sign(
       { sub: user.id, email: user.email, role: user.role },
       this.config.jwtSecret,
-      { expiresIn: this.jwtExpiresIn as SignOptions['expiresIn'] },
+      { algorithm: 'HS256', expiresIn: this.jwtExpiresIn as SignOptions['expiresIn'] },
     );
 
     return {

@@ -51,6 +51,20 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    (('type' in err && err.type === 'entity.too.large') || ('status' in err && err.status === 413))
+  ) {
+    res.status(413).json({
+      error: {
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request payload exceeds size limit',
+      },
+    });
+    return;
+  }
+
   if (process.env.NODE_ENV !== 'test') {
     console.error('Unhandled error:', err);
   }
