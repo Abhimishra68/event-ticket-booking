@@ -1,0 +1,197 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client';
+import { AuthProvider } from '../context/AuthContext';
+import type { EventDto } from '../types/api';
+import { EventsDashboardPage } from './EventsDashboardPage';
+
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client');
+  return {
+    ...actual,
+    apiClient: {
+      ...actual.apiClient,
+      listEvents: vi.fn(),
+      searchEvents: vi.fn(),
+      bookTickets: vi.fn(),
+    },
+  };
+});
+
+const UPCOMING_EVENTS: EventDto[] = [
+  {
+    id: 'evt-1',
+    code: 'ROCK-2027',
+    name: 'Midnight Rock Live',
+    venue: 'DY Patil Stadium',
+    category: 'CONCERT',
+    startsAt: '2027-07-10T18:30:00.000Z',
+    ticketPricePaise: 150000,
+    seatsAvailable: 42,
+    deletedAt: null,
+    createdAt: '2026-06-01T10:00:00.000Z',
+    updatedAt: '2026-06-01T10:00:00.000Z',
+  },
+  {
+    id: 'evt-2',
+    code: 'DEVCONF-27',
+    name: 'Cloud Engineering Summit',
+    venue: 'Bengaluru Expo',
+    category: 'CONFERENCE',
+    startsAt: '2027-08-12T09:00:00.000Z',
+    ticketPricePaise: 250000,
+    seatsAvailable: 0,
+    deletedAt: null,
+    createdAt: '2026-06-01T10:00:00.000Z',
+    updatedAt: '2026-06-01T10:00:00.000Z',
+  },
+];
+
+function seedUserSession() {
+  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = btoa(
+    JSON.stringify({
+      sub: 'user-1',
+      email: 'alice@example.com',
+      role: 'USER',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    }),
+  );
+  localStorage.setItem(TOKEN_STORAGE_KEY, `${header}.${payload}.sig`);
+  localStorage.setItem(
+    USER_STORAGE_KEY,
+    JSON.stringify({
+      id: 'user-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      role: 'USER',
+      createdAt: '2026-06-01T10:00:00.000Z',
+    }),
+  );
+}
+
+function renderDashboard() {
+  return render(
+    <MemoryRouter>
+      <AuthProvider>
+        <EventsDashboardPage />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('EventsDashboardPage & EventSearchFilters', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    seedUserSession();
+  });
+
+  it('fetches and renders upcoming event details, empty state, and API error state', async () => {
+    vi.mocked(apiClient.listEvents).mockResolvedValueOnce(UPCOMING_EVENTS);
+
+    renderDashboard();
+
+    expect(await screen.findByText('Midnight Rock Live')).toBeInTheDocument();
+    expect(screen.getByText('ROCK-2027')).toBeInTheDocument();
+    expect(screen.getByText(/dy patil stadium/i)).toBeInTheDocument();
+    expect(screen.getByText(/42 seats left/i)).toBeInTheDocument();
+    expect(screen.getByText('Cloud Engineering Summit')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /sold out/i })).toBeDisabled();
+
+    vi.mocked(apiClient.listEvents).mockResolvedValueOnce([]);
+    renderDashboard();
+    expect(await screen.findByText(/no upcoming events match/i)).toBeInTheDocument();
+
+    vi.mocked(apiClient.listEvents).mockRejectedValueOnce(
+      new ApiError(500, 'INTERNAL_ERROR', 'Failed to load events'),
+    );
+    renderDashboard();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load events');
+  });
+
+  it('submits search filters with paise price conversion, validates inverted ranges, and resets cleanly', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.listEvents).mockResolvedValue(UPCOMING_EVENTS);
+    vi.mocked(apiClient.searchEvents).mockResolvedValueOnce([UPCOMING_EVENTS[0]!]);
+
+    renderDashboard();
+    await screen.findByText('Midnight Rock Live');
+
+    await user.type(screen.getByLabelText(/min price/i), '3000');
+    await user.type(screen.getByLabelText(/max price/i), '1000');
+    await user.click(screen.getByRole('button', { name: /search events/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /minimum price cannot exceed maximum price/i,
+    );
+    expect(apiClient.searchEvents).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText(/min price/i));
+    await user.clear(screen.getByLabelText(/max price/i));
+    await user.type(screen.getByLabelText(/event name/i), 'Rock');
+    await user.type(screen.getByLabelText(/venue/i), 'Stadium');
+    await user.selectOptions(screen.getByLabelText(/category/i), 'CONCERT');
+    await user.type(screen.getByLabelText(/from date/i), '2027-07-01');
+    await user.type(screen.getByLabelText(/to date/i), '2027-07-31');
+    await user.type(screen.getByLabelText(/min price/i), '1000');
+    await user.type(screen.getByLabelText(/max price/i), '2000');
+    await user.click(screen.getByRole('button', { name: /search events/i }));
+
+    await waitFor(() => {
+      expect(apiClient.searchEvents).toHaveBeenCalledWith({
+        name: 'Rock',
+        venue: 'Stadium',
+        category: 'CONCERT',
+        from: '2027-07-01',
+        to: '2027-07-31',
+        minPrice: 100000,
+        maxPrice: 200000,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Cloud Engineering Summit')).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /reset/i }));
+    await waitFor(() => {
+      expect(apiClient.listEvents).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('books tickets through BookModal and updates remaining seats on the dashboard', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.listEvents).mockResolvedValueOnce(UPCOMING_EVENTS);
+    vi.mocked(apiClient.bookTickets).mockResolvedValueOnce({
+      id: 'bkg-1',
+      userId: 'user-1',
+      eventId: 'evt-1',
+      tickets: 3,
+      unitPricePaise: 150000,
+      totalPricePaise: 450000,
+      status: 'CONFIRMED',
+      bookedAt: '2026-06-01T12:00:00.000Z',
+      cancelledAt: null,
+    });
+
+    renderDashboard();
+    await screen.findByText('Midnight Rock Live');
+
+    const bookButtons = screen.getAllByRole('button', { name: /^book$/i });
+    await user.click(bookButtons[0]!);
+
+    const qtyInput = await screen.findByLabelText(/number of tickets/i);
+    await user.clear(qtyInput);
+    await user.type(qtyInput, '3');
+    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+
+    await waitFor(() => {
+      expect(apiClient.bookTickets).toHaveBeenCalledWith('evt-1', 3);
+    });
+
+    expect(await screen.findByText(/39 seats left/i)).toBeInTheDocument();
+  });
+});
