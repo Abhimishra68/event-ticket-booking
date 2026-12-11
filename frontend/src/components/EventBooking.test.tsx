@@ -166,4 +166,14 @@ describe('EventCard & BookModal', () => {
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('prevents parent space-y-* margins from shifting fixed modal backdrop off top edge', () => {
+    render(
+      <MemoryRouter>
+        <BookModal event={BASE_EVENT} onClose={vi.fn()} onBooked={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('dialog')).toHaveClass('!mt-0', 'fixed', 'inset-0');
+  });
 });
