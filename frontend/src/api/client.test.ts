@@ -15,7 +15,13 @@ describe('apiClient session & error resilience', () => {
     localStorage.setItem(TOKEN_STORAGE_KEY, 'expired.jwt.token');
     localStorage.setItem(
       USER_STORAGE_KEY,
-      JSON.stringify({ id: 'u1', name: 'Alice', email: 'a@b.com', role: 'USER', createdAt: '2026-06-01T00:00:00.000Z' }),
+      JSON.stringify({
+        id: 'u1',
+        name: 'Alice',
+        email: 'a@b.com',
+        role: 'USER',
+        createdAt: '2026-06-01T00:00:00.000Z',
+      }),
     );
 
     const onUnauthorized = vi.fn();

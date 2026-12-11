@@ -86,6 +86,7 @@ test.describe('REQ-E2E-02 / TC82 / TC90 – Admin Lifecycle, XSS Safety & Multi-
     await expect(editDialog.getByLabel(/seats available/i)).toBeDisabled();
     await editDialog.getByLabel(/ticket price/i).fill('1200');
     await editDialog.getByRole('button', { name: /save event/i }).click();
+    await expect(editDialog).toBeHidden();
     await expect(adminCard.getByText(/1,200/)).toBeVisible();
 
     // 4. Add 10 seats -> 50 seats
@@ -93,7 +94,8 @@ test.describe('REQ-E2E-02 / TC82 / TC90 – Admin Lifecycle, XSS Safety & Multi-
     const addSeatsDialog = page.getByRole('dialog');
     await addSeatsDialog.getByLabel(/seats to add/i).fill('10');
     await addSeatsDialog.getByRole('button', { name: /confirm add seats/i }).click();
-    await expect(adminCard.getByText(/50/)).toBeVisible();
+    await expect(addSeatsDialog).toBeHidden();
+    await expect(adminCard.getByText(/\b50\b/)).toBeVisible();
 
     // 5. Verify on user dashboard that XSS never executed and 50 seats appear, then book 1 ticket
     await page.goto('/');

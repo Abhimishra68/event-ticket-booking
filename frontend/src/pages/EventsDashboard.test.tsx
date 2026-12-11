@@ -277,7 +277,9 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     });
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText(/0 seats available/i)).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: /confirm booking|sold out/i })).toBeDisabled();
+    expect(
+      within(dialog).getByRole('button', { name: /confirm booking|sold out/i }),
+    ).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: /close booking dialog/i }));
     expect(screen.getAllByText(/0 seats left/i).length).toBeGreaterThanOrEqual(1);
