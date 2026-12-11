@@ -10,11 +10,11 @@ This document maps every requirement from the Incubyte *"TDD Kata: Event Ticket 
 
 | Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
 |---|---|---|---|---|
-| REQ-AUTH-01 | `POST /api/auth/register` registers a user (`name`, `email`, `password`) with bcrypt-hashed password and always assigns role `USER` (never `ADMIN`, ignoring/rejecting self-assigned role) | ADR-006 | Unit (`auth.service.test.ts`): hashes password, forces `USER` role; API (`auth.api.test.ts`): `201` on valid signup, ignores/rejects `"role":"ADMIN"`, `400` on invalid input | Planned |
-| REQ-AUTH-02 | Duplicate email registration is rejected cleanly | ADR-006 | Unit (`auth.service.test.ts`) & API (`auth.api.test.ts`): `409 Conflict` when registering an existing email (case-insensitive normalized) | Planned |
-| REQ-AUTH-03 | `POST /api/auth/login` verifies credentials and returns JWT | ADR-006 | Unit (`auth.service.test.ts`) & API (`auth.api.test.ts`): `200` with valid JWT containing `sub` and `role`; `401` on wrong password or unknown email | Planned |
-| REQ-AUTH-04 | Protected endpoints reject missing/malformed/expired JWT with `401` | ADR-001, ADR-006 | API (`auth.middleware.test.ts` / endpoint specs): `401` across all protected event and booking endpoints | Planned |
-| REQ-AUTH-05 | Admin-only endpoints reject `USER` role with `403` | ADR-006 | API (`events.api.test.ts`): `403` for `USER` on `POST /api/events`, `PUT /api/events/:id`, `DELETE /api/events/:id`, `POST /api/events/:id/add-seats`, and `?includePast=true` | Planned |
+| REQ-AUTH-01 | `POST /api/auth/register` registers a user (`name`, `email`, `password`) with bcrypt-hashed password and always assigns role `USER` (never `ADMIN`, ignoring/rejecting self-assigned role) | ADR-006 | Unit (`tests/unit/auth.service.test.ts`): hashes password, forces `USER` role; HTTP API (`tests/api/auth.api.test.ts`): `201` on valid signup, ignores `"role":"ADMIN"`, `400` on invalid input | Covered (GREEN — unit + HTTP; real-DB PostgreSQL integration pending `backend/.env` Neon `DATABASE_URL`) |
+| REQ-AUTH-02 | Duplicate email registration is rejected cleanly | ADR-006 | Unit (`tests/unit/auth.service.test.ts`) & HTTP API (`tests/api/auth.api.test.ts`): `409 Conflict` on duplicate normalized email (including casing/whitespace variants) | Covered (GREEN — unit + HTTP; real-DB PostgreSQL integration pending `backend/.env` Neon `DATABASE_URL`) |
+| REQ-AUTH-03 | `POST /api/auth/login` verifies credentials and returns JWT | ADR-006 | Unit (`tests/unit/auth.service.test.ts`) & HTTP API (`tests/api/auth.api.test.ts`): `200` with short-lived (`1h`) signed JWT (`sub`, `email`, `role`); identical `401` on wrong password or unknown email | Covered (GREEN — unit + HTTP; real-DB PostgreSQL integration pending `backend/.env` Neon `DATABASE_URL`) |
+| REQ-AUTH-04 | Protected endpoints reject missing/malformed/expired JWT with `401` | ADR-001, ADR-006 | Unit (`tests/unit/auth.middleware.test.ts`) & HTTP API (`tests/api/auth.api.test.ts`): `401` on missing/malformed/invalid/expired JWT (event/booking route coverage added in Phases 3–4) | Covered (GREEN — middleware + HTTP; event/booking routes pending Phases 3–4) |
+| REQ-AUTH-05 | Admin-only endpoints reject `USER` role with `403` | ADR-006 | Unit (`tests/unit/auth.middleware.test.ts`) & HTTP API (`tests/api/auth.api.test.ts`): `403` for `USER` on `requireRole('ADMIN')`, `200` for `ADMIN` (event admin route coverage added in Phase 3) | Covered (GREEN — middleware + HTTP; event routes pending Phase 3) |
 | REQ-AUTH-06 | Auth endpoints enforce rate limiting | — | API (`security.api.test.ts`): triggers `429` after exceeding configured auth rate-limit threshold (when enabled in middleware test) | Planned |
 
 ---
@@ -51,7 +51,7 @@ This document maps every requirement from the Incubyte *"TDD Kata: Event Ticket 
 
 | Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
 |---|---|---|---|---|
-| REQ-SEC-01 | Centralized domain errors mapped in global error middleware to `{ error: { code, message, details? } }` with zero stack traces leaked | ADR-006 | API (`error-handler.api.test.ts`): verifies uniform error envelope and absence of stack traces in error payloads | Planned |
+| REQ-SEC-01 | Centralized domain errors mapped in global error middleware to `{ error: { code, message, details? } }` with zero stack traces leaked | ADR-006 | HTTP API (`tests/api/auth.api.test.ts`): verifies `VALIDATION_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, and `CONFLICT` JSON envelope via global `errorHandler` | Covered (GREEN) |
 | REQ-SEC-02 | `helmet` security headers and strict env-driven CORS allow-list | — | API (`security.api.test.ts`): verifies security headers present and disallowed origin blocked | Planned |
 | REQ-SEC-03 | Strict Zod validation on body, params (UUID/ID format), and query strings | ADR-006 | API (`events.api.test.ts`, `bookings.api.test.ts`): invalid UUID params and unexpected fields return `400` | Planned |
 
