@@ -2,15 +2,22 @@ import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import { AuthController } from './controllers/auth.controller';
+import { EventController } from './controllers/event.controller';
+import { createAuthenticateMiddleware } from './middleware/auth.middleware';
 import { errorHandler } from './middleware/error-handler';
+import type { EventRepository } from './repositories/event.repository';
+import { PrismaEventRepository } from './repositories/prisma-event.repository';
 import { PrismaUserRepository } from './repositories/prisma-user.repository';
 import type { UserRepository } from './repositories/user.repository';
 import { createAuthRouter } from './routes/auth.routes';
+import { createEventRouter } from './routes/event.routes';
 import { healthRouter } from './routes/health.routes';
 import { AuthService } from './services/auth.service';
+import { EventService } from './services/event.service';
 
 export interface AppDependencies {
   userRepository?: UserRepository;
+  eventRepository?: EventRepository;
   jwtSecret?: string;
   jwtExpiresIn?: string;
   bcryptSaltRounds?: number;
@@ -36,6 +43,11 @@ export function createApp(deps: AppDependencies = {}): Express {
   });
   const authController = new AuthController(authService);
 
+  const eventRepository = deps.eventRepository ?? new PrismaEventRepository();
+  const eventService = new EventService(eventRepository);
+  const eventController = new EventController(eventService);
+  const authenticate = createAuthenticateMiddleware(jwtSecret);
+
   app.use(helmet());
   app.use(
     cors({
@@ -52,6 +64,7 @@ export function createApp(deps: AppDependencies = {}): Express {
       enableRateLimit: deps.enableRateLimit ?? process.env.NODE_ENV !== 'test',
     }),
   );
+  app.use('/api/events', createEventRouter(eventController, authenticate));
 
   app.use(errorHandler);
 
