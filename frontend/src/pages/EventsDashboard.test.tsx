@@ -252,4 +252,30 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
 
     expect(await screen.findByText(/39 seats left/i)).toBeInTheDocument();
   });
+
+  it('TC94 – refreshes stale dashboard seat counts when booking fails with 409 conflict', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.listEvents)
+      .mockResolvedValueOnce(UPCOMING_EVENTS)
+      .mockResolvedValueOnce([{ ...UPCOMING_EVENTS[0]!, seatsAvailable: 0 }, UPCOMING_EVENTS[1]!]);
+    vi.mocked(apiClient.bookTickets).mockRejectedValueOnce(
+      new ApiError(409, 'CONFLICT', 'Not enough seats available for this event'),
+    );
+
+    renderDashboard();
+    await screen.findByText('Midnight Rock Live');
+
+    const bookButtons = screen.getAllByRole('button', { name: /^book$/i });
+    await user.click(bookButtons[0]!);
+    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Not enough seats available for this event',
+    );
+    await waitFor(() => {
+      expect(apiClient.listEvents).toHaveBeenCalledTimes(2);
+    });
+    await user.click(screen.getByRole('button', { name: /close booking dialog/i }));
+    expect(screen.getAllByText(/0 seats left/i).length).toBeGreaterThanOrEqual(1);
+  });
 });

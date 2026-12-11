@@ -81,6 +81,9 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
         `Confirmed ${booking.tickets} ${booking.tickets === 1 ? 'ticket' : 'tickets'} for ${event.name}.`,
       );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        window.dispatchEvent(new CustomEvent('stagepass:seats-updated'));
+      }
       const message =
         err instanceof ApiError ? err.message : 'Could not complete booking. Please try again.';
       setErrorMessage(message);

@@ -224,4 +224,43 @@ describe('EventCard & BookModal', () => {
 
     expect(screen.getByRole('dialog')).toHaveClass('!mt-0', 'fixed', 'inset-0');
   });
+
+  it('TC82 – escapes malicious HTML/script payloads safely in EventCard and BookModal without DOM injection', () => {
+    const xssPayload = '<script>window.__xss=1</script><img src=x onerror="window.__xss=2">';
+    const { container } = render(
+      <MemoryRouter>
+        <EventCard
+          event={{ ...BASE_EVENT, name: xssPayload, venue: xssPayload }}
+          nowMs={new Date('2026-06-01T12:00:00.000Z').getTime()}
+          onBookClick={vi.fn()}
+        />
+        <BookModal
+          event={{ ...BASE_EVENT, name: xssPayload, venue: xssPayload }}
+          onClose={vi.fn()}
+          onBooked={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('img[src="x"]')).toBeNull();
+    expect(screen.getAllByText(xssPayload).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('TC87 – displays clear failure alert and never renders confirmed booking on network error', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.bookTickets).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    render(
+      <MemoryRouter>
+        <BookModal event={BASE_EVENT} onClose={vi.fn()} onBooked={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /could not complete booking/i,
+    );
+    expect(screen.queryByText(/booking confirmed/i)).not.toBeInTheDocument();
+  });
 });

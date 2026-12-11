@@ -170,4 +170,28 @@ describe('Auth Pages & Protected Routing', () => {
 
     expect(await screen.findByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
   });
+
+  it('TC96 – clears persisted session on logout and redirects back to /login', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('stagepass_token', createValidJwt('USER'));
+    localStorage.setItem(
+      'stagepass_user',
+      JSON.stringify({
+        id: 'user-1',
+        name: 'Alice',
+        email: 'alice@example.com',
+        role: 'USER',
+        createdAt: '2026-06-01T12:00:00.000Z',
+      }),
+    );
+
+    renderWithRouter('/');
+    expect(await screen.findByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /logout/i }));
+
+    expect(await screen.findByRole('heading', { name: /sign in/i })).toBeInTheDocument();
+    expect(localStorage.getItem('stagepass_token')).toBeNull();
+    expect(localStorage.getItem('stagepass_user')).toBeNull();
+  });
 });
