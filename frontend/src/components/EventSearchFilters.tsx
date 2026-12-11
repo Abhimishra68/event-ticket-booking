@@ -1,23 +1,67 @@
 import { RotateCcw, Search } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ALLOWED_CATEGORIES, type EventCategory, type EventSearchParams } from '../types/api';
 import { rupeesToPaise } from '../utils/format';
 
+export interface FilterFormValues {
+  name: string;
+  venue: string;
+  category: EventCategory | '';
+  from: string;
+  to: string;
+  minPriceText: string;
+  maxPriceText: string;
+}
+
+const DEFAULT_FILTER_VALUES: FilterFormValues = {
+  name: '',
+  venue: '',
+  category: '',
+  from: '',
+  to: '',
+  minPriceText: '',
+  maxPriceText: '',
+};
+
 interface EventSearchFiltersProps {
-  onSearch: (params: EventSearchParams) => void;
+  initialValues?: FilterFormValues;
+  onSearch: (params: EventSearchParams, formValues: FilterFormValues) => void;
   onReset: () => void;
   isLoading?: boolean;
 }
 
-export function EventSearchFilters({ onSearch, onReset, isLoading }: EventSearchFiltersProps) {
-  const [name, setName] = useState('');
-  const [venue, setVenue] = useState('');
-  const [category, setCategory] = useState<EventCategory | ''>('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [minPriceText, setMinPriceText] = useState('');
-  const [maxPriceText, setMaxPriceText] = useState('');
+export function EventSearchFilters({
+  initialValues = DEFAULT_FILTER_VALUES,
+  onSearch,
+  onReset,
+  isLoading,
+}: EventSearchFiltersProps) {
+  const [name, setName] = useState(initialValues.name);
+  const [venue, setVenue] = useState(initialValues.venue);
+  const [category, setCategory] = useState<EventCategory | ''>(initialValues.category);
+  const [from, setFrom] = useState(initialValues.from);
+  const [to, setTo] = useState(initialValues.to);
+  const [minPriceText, setMinPriceText] = useState(initialValues.minPriceText);
+  const [maxPriceText, setMaxPriceText] = useState(initialValues.maxPriceText);
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setName(initialValues.name);
+    setVenue(initialValues.venue);
+    setCategory(initialValues.category);
+    setFrom(initialValues.from);
+    setTo(initialValues.to);
+    setMinPriceText(initialValues.minPriceText);
+    setMaxPriceText(initialValues.maxPriceText);
+  }, [
+    initialValues.name,
+    initialValues.venue,
+    initialValues.category,
+    initialValues.from,
+    initialValues.to,
+    initialValues.minPriceText,
+    initialValues.maxPriceText,
+  ]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -62,7 +106,15 @@ export function EventSearchFilters({ onSearch, onReset, isLoading }: EventSearch
     if (minPrice !== undefined) params.minPrice = minPrice;
     if (maxPrice !== undefined) params.maxPrice = maxPrice;
 
-    onSearch(params);
+    onSearch(params, {
+      name: name.trim(),
+      venue: venue.trim(),
+      category,
+      from,
+      to,
+      minPriceText: minPriceText.trim(),
+      maxPriceText: maxPriceText.trim(),
+    });
   };
 
   const handleReset = () => {

@@ -20,7 +20,12 @@ export function EventCard({ event, nowMs, onBookClick }: EventCardProps) {
   const soldOut = event.seatsAvailable <= 0;
   const isDisabled = started || soldOut;
 
-  const buttonLabel = started ? 'Started' : soldOut ? 'Sold Out' : 'Book';
+  const disabledReason = started
+    ? 'Event has already started'
+    : soldOut
+      ? 'Sold out — no seats left'
+      : null;
+  const reasonId = disabledReason ? `book-disabled-reason-${event.id}` : undefined;
   const badgeStyle =
     CATEGORY_BADGE_CLASS[event.category] ?? 'bg-slate-100 text-slate-700 border-slate-200';
 
@@ -54,24 +59,37 @@ export function EventCard({ event, nowMs, onBookClick }: EventCardProps) {
         </dl>
       </div>
 
-      <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
+      <div className="mt-5 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
         <div>
           <p className="text-xs uppercase tracking-wide text-slate-500">Ticket price</p>
           <p className="text-lg font-bold text-slate-900">{formatInr(event.ticketPricePaise)}</p>
         </div>
 
-        <button
-          type="button"
-          disabled={isDisabled}
-          onClick={() => onBookClick(event)}
-          className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-            isDisabled
-              ? 'cursor-not-allowed bg-slate-200 text-slate-500'
-              : 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'
-          }`}
-        >
-          {buttonLabel}
-        </button>
+        <div className="flex flex-col items-end">
+          <button
+            type="button"
+            disabled={isDisabled}
+            aria-describedby={reasonId}
+            onClick={() => onBookClick(event)}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+              isDisabled
+                ? 'cursor-not-allowed bg-slate-200 text-slate-500'
+                : 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'
+            }`}
+          >
+            Book
+          </button>
+          {disabledReason && (
+            <p
+              id={reasonId}
+              className={`mt-1 text-right text-xs font-medium ${
+                started ? 'text-amber-700' : 'text-rose-600'
+              }`}
+            >
+              {disabledReason}
+            </p>
+          )}
+        </div>
       </div>
     </article>
   );
