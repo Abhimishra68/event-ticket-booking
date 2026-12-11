@@ -213,6 +213,45 @@ describe('BookingService', () => {
       expect(secondBooking.unitPricePaise).toBe(90000);
       expect(secondBooking.totalPricePaise).toBe(90000);
     });
+
+    it('TC53/TC59 – deduplicates retries with identical Idempotency-Key and rejects reused key for different payload', async () => {
+      const { bookingService, eventService, eventRepository } = createBookingTestContext();
+      const event = await eventService.createEvent({
+        code: 'BKG-IDEMP-UNIT',
+        name: 'Idempotent Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: '2026-06-15T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 10,
+      });
+
+      const first = await bookingService.bookTickets(
+        USER_ID,
+        event.id,
+        { tickets: 2 },
+        'idem-unit-key-1',
+      );
+      const retry = await bookingService.bookTickets(
+        USER_ID,
+        event.id,
+        { tickets: 2 },
+        '  idem-unit-key-1 ',
+      );
+
+      expect(retry.id).toBe(first.id);
+      expect(retry.totalPricePaise).toBe(100000);
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(8);
+
+      await expect(
+        bookingService.bookTickets(USER_ID, event.id, { tickets: 3 }, 'idem-unit-key-1'),
+      ).rejects.toThrow(ConflictError);
+      expect((await eventRepository.findById(event.id))?.seatsAvailable).toBe(8);
+
+      await expect(
+        bookingService.bookTickets(USER_ID, event.id, { tickets: 1 }, '   '),
+      ).rejects.toThrow(ValidationError);
+    });
   });
 
   describe('listMyBookings', () => {

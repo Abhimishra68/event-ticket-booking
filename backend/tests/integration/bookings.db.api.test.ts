@@ -263,6 +263,65 @@ describe('Bookings Real PostgreSQL Integration API', () => {
     expect(afterSecondBook?.seatsAvailable).toBe(15);
   });
 
+  it('TC53/TC59 – deduplicates parallel double-clicks and sequential retries using Idempotency-Key in PostgreSQL', async () => {
+    const { token } = await createTestUser('idemp-user', 'USER');
+    const event = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}IDEMP`,
+        name: 'Network Retry Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: new Date(Date.now() + 48 * HOUR_MS),
+        ticketPricePaise: 50000,
+        seatsAvailable: 10,
+      },
+    });
+
+    const idempotencyKey = 'retry-key-double-click-001';
+
+    // Concurrent double-click burst (TC53)
+    const [resA, resB] = await Promise.all([
+      request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('Idempotency-Key', idempotencyKey)
+        .send({ tickets: 2 }),
+      request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('Idempotency-Key', idempotencyKey)
+        .send({ tickets: 2 }),
+    ]);
+
+    expect([resA.status, resB.status].every((s) => s === 200 || s === 201)).toBe(true);
+    expect(resA.body.id).toBe(resB.body.id);
+    expect(resA.body.totalPricePaise).toBe(100000);
+
+    // Subsequent sequential retry (TC59)
+    const retryRes = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', idempotencyKey)
+      .send({ tickets: 2 });
+
+    expect([200, 201]).toContain(retryRes.status);
+    expect(retryRes.body.id).toBe(resA.body.id);
+
+    // Mismatched ticket count with same Idempotency-Key must be rejected (409)
+    const mismatchRes = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', idempotencyKey)
+      .send({ tickets: 4 });
+    expect(mismatchRes.status).toBe(409);
+
+    const dbEvent = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(dbEvent.seatsAvailable).toBe(8);
+
+    const dbBookings = await prisma.booking.findMany({ where: { eventId: event.id } });
+    expect(dbBookings).toHaveLength(1);
+  });
+
   describe('GET /api/bookings/me', () => {
     it('returns 401 when unauthenticated', async () => {
       const res = await request(app).get('/api/bookings/me');
