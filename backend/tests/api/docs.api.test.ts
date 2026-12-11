@@ -20,13 +20,18 @@ function createDocsTestApp() {
 }
 
 describe('OpenAPI / Swagger Documentation (/api/docs)', () => {
-  it('serves Swagger UI HTML at GET /api/docs/', async () => {
+  it('serves Swagger UI HTML and init bundle at GET /api/docs/', async () => {
     const app = createDocsTestApp();
     const res = await request(app).get('/api/docs/');
 
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/html/);
-    expect(res.text).toContain('Swagger UI');
+    expect(res.text).toContain('id="swagger-ui"');
+    expect(res.text).toContain('swagger-ui-bundle.js');
+
+    const initScriptRes = await request(app).get('/api/docs/swagger-ui-init.js');
+    expect(initScriptRes.status).toBe(200);
+    expect(initScriptRes.text).toContain('/api/auth/login');
   });
 
   it('serves complete OpenAPI 3.0 spec JSON at GET /api/docs.json covering every endpoint', async () => {

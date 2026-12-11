@@ -1,9 +1,11 @@
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
+import swaggerUi from 'swagger-ui-express';
 import { AuthController } from './controllers/auth.controller';
 import { BookingController } from './controllers/booking.controller';
 import { EventController } from './controllers/event.controller';
+import { openApiSpec } from './docs/openapi';
 import { NotFoundError } from './errors/app-error';
 import { createAuthenticateMiddleware } from './middleware/auth.middleware';
 import { errorHandler } from './middleware/error-handler';
@@ -99,6 +101,16 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/health', healthRouter);
+  app.get('/api/docs.json', (_req, res) => {
+    res.status(200).json(openApiSpec);
+  });
+  app.use(
+    '/api/docs',
+    swaggerUi.serve,
+    swaggerUi.setup(openApiSpec, {
+      customSiteTitle: 'Event Ticket Booking API Docs',
+    }),
+  );
   app.use(
     '/api/auth',
     createAuthRouter(authController, {
