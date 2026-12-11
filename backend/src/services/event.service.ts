@@ -1,4 +1,4 @@
-import { ConflictError, NotFoundError } from '../errors/app-error';
+import { ConflictError, ForbiddenError, NotFoundError } from '../errors/app-error';
 import type {
   EventRecord,
   EventRepository,
@@ -8,6 +8,7 @@ import type { UserRole } from '../repositories/user.repository';
 import {
   validateCreateEventInput,
   validateEventIdParam,
+  validateListEventsQuery,
   validateUpdateEventInput,
 } from '../validators/event.validator';
 
@@ -37,12 +38,15 @@ export class EventService {
   ) {}
 
   async listEvents(
-    _query: Record<string, unknown>,
-    _requesterRole: UserRole,
+    query: Record<string, unknown>,
+    requesterRole: UserRole,
   ): Promise<EventRecord[]> {
-    void _query;
-    void _requesterRole;
-    throw new Error('Not implemented');
+    const { includePast } = validateListEventsQuery(query);
+    if (includePast && requesterRole !== 'ADMIN') {
+      throw new ForbiddenError('Only administrators can include past events');
+    }
+
+    return this.eventRepository.findUpcoming(this.now(), { includePast });
   }
 
   async searchEvents(_query: Record<string, unknown>): Promise<EventRecord[]> {

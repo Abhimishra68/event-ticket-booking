@@ -119,3 +119,26 @@ export function validateUpdateEventInput(input: unknown): UpdateEventRecordInput
   }
   return result.data;
 }
+
+export function validateListEventsQuery(query: unknown): { includePast: boolean } {
+  if (!query || typeof query !== 'object') {
+    return { includePast: false };
+  }
+
+  const raw = (query as Record<string, unknown>).includePast;
+  if (raw === undefined || raw === '') {
+    return { includePast: false };
+  }
+
+  if (raw === true || raw === 'true') {
+    return { includePast: true };
+  }
+
+  if (raw === false || raw === 'false') {
+    return { includePast: false };
+  }
+
+  throw new ValidationError('Invalid list events query', [
+    { field: 'includePast', message: 'includePast must be "true" or "false"' },
+  ]);
+}
