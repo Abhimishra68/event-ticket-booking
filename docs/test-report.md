@@ -23,7 +23,7 @@ For the complete `TC01`–`TC100` scenario mapping across modular test suites, s
 
 ## 2. Backend Jest Suites Breakdown (`16 Suites, 191 Tests Passed`)
 
-### Unit & Fast HTTP Suites (8 Suites)
+### Unit & Fast HTTP Suites (9 Suites)
 - `backend/tests/unit/auth.service.test.ts` — Registration validation (`TC04`–`TC06`), bcrypt hashing, forced `USER` role (`TC03`), constant-time login comparison (`TC08`).
 - `backend/tests/unit/auth.middleware.test.ts` — JWT signature, payload tampering (`TC09`), expired token (`TC10`), missing/malformed claims (`sub`, `email`, role, `alg: none` — `TC12`), RBAC `requireRole`.
 - `backend/tests/unit/event.service.test.ts` — Event normalization, UTC upcoming/past clock boundaries (`ADR-001`, `ADR-004`), search semantics (`ADR-005`), immutable seats on `PUT` (`ADR-003`), soft-delete (`ADR-002`), `add-seats` bounds & `MAX_PG_INT` guard.
