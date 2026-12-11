@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { ConflictError } from '../../src/errors/app-error';
+import { ConflictError, ValidationError } from '../../src/errors/app-error';
 import { AuthService } from '../../src/services/auth.service';
 import { InMemoryUserRepository } from '../fakes/in-memory-user.repository';
 
@@ -90,6 +90,39 @@ describe('AuthService', () => {
 
       await expect(duplicatePromise).rejects.toThrow(ConflictError);
       await expect(duplicatePromise).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    it.each([
+      {
+        caseName: 'blank name',
+        input: { name: '   ', email: 'alice@example.com', password: 'Password123' },
+      },
+      {
+        caseName: 'invalid email',
+        input: { name: 'Alice', email: 'not-an-email', password: 'Password123' },
+      },
+      {
+        caseName: 'password shorter than 8 characters',
+        input: { name: 'Alice', email: 'alice@example.com', password: 'Pass1' },
+      },
+      {
+        caseName: 'password missing a digit',
+        input: { name: 'Alice', email: 'alice@example.com', password: 'PasswordOnly' },
+      },
+      {
+        caseName: 'password missing a letter',
+        input: { name: 'Alice', email: 'alice@example.com', password: '12345678' },
+      },
+    ])('throws ValidationError (400) for $caseName', async ({ input }) => {
+      const { authService } = createAuthService();
+
+      const promise = authService.register(input);
+
+      await expect(promise).rejects.toThrow(ValidationError);
+      await expect(promise).rejects.toMatchObject({
+        statusCode: 400,
+        details: expect.arrayContaining([expect.objectContaining({ message: expect.any(String) })]),
+      });
     });
   });
 });
