@@ -329,9 +329,8 @@ describe('Bookings Real PostgreSQL Integration API', () => {
     const boundaryIso = '2026-06-15T12:00:00.000Z';
     const boundaryDate = new Date(boundaryIso);
     const { BookingService } = await import('../../src/services/booking.service');
-    const { PrismaBookingRepository } = await import(
-      '../../src/repositories/prisma-booking.repository'
-    );
+    const { PrismaBookingRepository } =
+      await import('../../src/repositories/prisma-booking.repository');
     const fixedClockBookingService = new BookingService(
       new PrismaBookingRepository(),
       () => boundaryDate,

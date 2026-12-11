@@ -76,11 +76,9 @@ describe('Auth & Role Middleware', () => {
     });
 
     it('TC09 – passes UnauthorizedError (401) when JWT payload claims are tampered', () => {
-      const validToken = jwt.sign(
-        { sub: 'user-1', email: 'a@b.com', role: 'USER' },
-        TEST_SECRET,
-        { expiresIn: '1h' },
-      );
+      const validToken = jwt.sign({ sub: 'user-1', email: 'a@b.com', role: 'USER' }, TEST_SECRET, {
+        expiresIn: '1h',
+      });
       const [header, , signature] = validToken.split('.');
       const tamperedPayload = Buffer.from(
         JSON.stringify({ sub: 'user-1', email: 'a@b.com', role: 'ADMIN' }),

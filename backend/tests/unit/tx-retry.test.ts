@@ -30,7 +30,9 @@ describe('TC93 – Bounded Deadlock & Serialization Retry Helper', () => {
     expect(conflictOp).toHaveBeenCalledTimes(1);
 
     const persistentDeadlock = jest.fn(async () => {
-      throw Object.assign(new Error('Transaction failed due to a write conflict'), { code: 'P2034' });
+      throw Object.assign(new Error('Transaction failed due to a write conflict'), {
+        code: 'P2034',
+      });
     });
 
     await expect(

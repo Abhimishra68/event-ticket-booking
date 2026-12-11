@@ -49,7 +49,10 @@ describe('Mixed Admin & Booking Concurrency Scenarios (Neon PostgreSQL)', () => 
     );
   }
 
-  async function createUserTokens(count: number, tag: string): Promise<Array<{ id: string; token: string }>> {
+  async function createUserTokens(
+    count: number,
+    tag: string,
+  ): Promise<Array<{ id: string; token: string }>> {
     const users = [];
     for (let i = 0; i < count; i += 1) {
       const email = `${tag}-${i}${EMAIL_DOMAIN}`;

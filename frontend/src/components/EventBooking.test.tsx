@@ -258,9 +258,7 @@ describe('EventCard & BookModal', () => {
     );
 
     await user.click(screen.getByRole('button', { name: /confirm booking/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /could not complete booking/i,
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not complete booking/i);
     expect(screen.queryByText(/booking confirmed/i)).not.toBeInTheDocument();
   });
 });

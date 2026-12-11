@@ -26,7 +26,9 @@ describe('Database Constraints & Transaction Integrity (Neon PostgreSQL)', () =>
   }
 
   async function cleanupFixtures(): Promise<void> {
-    await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS txint_abort_booking_insert_trg ON bookings');
+    await prisma.$executeRawUnsafe(
+      'DROP TRIGGER IF EXISTS txint_abort_booking_insert_trg ON bookings',
+    );
     await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS txint_abort_booking_insert()');
     await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS txint_abort_event_update_trg ON events');
     await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS txint_abort_event_update()');
@@ -211,7 +213,9 @@ describe('Database Constraints & Transaction Integrity (Neon PostgreSQL)', () =>
         const bookingsCount = await prisma.booking.count({ where: { eventId: event.id } });
         expect(bookingsCount).toBe(0);
       } finally {
-        await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS txint_abort_booking_insert_trg ON bookings');
+        await prisma.$executeRawUnsafe(
+          'DROP TRIGGER IF EXISTS txint_abort_booking_insert_trg ON bookings',
+        );
         await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS txint_abort_booking_insert()');
         consoleErrorSpy.mockRestore();
       }
@@ -274,14 +278,18 @@ describe('Database Constraints & Transaction Integrity (Neon PostgreSQL)', () =>
         expect(cancelRes.status).toBe(500);
         expect(cancelRes.body.error.code).toBe('INTERNAL_ERROR');
 
-        const reloadedBooking = await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } });
+        const reloadedBooking = await prisma.booking.findUniqueOrThrow({
+          where: { id: booking.id },
+        });
         expect(reloadedBooking.status).toBe('CONFIRMED');
         expect(reloadedBooking.cancelledAt).toBeNull();
 
         const reloadedEvent = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
         expect(reloadedEvent.seatsAvailable).toBe(7);
       } finally {
-        await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS txint_abort_event_update_trg ON events');
+        await prisma.$executeRawUnsafe(
+          'DROP TRIGGER IF EXISTS txint_abort_event_update_trg ON events',
+        );
         await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS txint_abort_event_update()');
         consoleErrorSpy.mockRestore();
       }
@@ -368,19 +376,19 @@ describe('Database Constraints & Transaction Integrity (Neon PostgreSQL)', () =>
 
       const originalQueryRaw = activePrisma.$queryRaw.bind(activePrisma);
       let injectedDeadlock = true;
-      const querySpy = jest
-        .spyOn(activePrisma, '$queryRaw')
-        .mockImplementation(((...args: unknown[]) => {
-          if (injectedDeadlock) {
-            injectedDeadlock = false;
-            return Promise.reject(
-              Object.assign(new Error('deadlock detected during booking CTE'), {
-                code: '40P01',
-              }),
-            );
-          }
-          return (originalQueryRaw as (...a: unknown[]) => unknown)(...args);
-        }) as typeof activePrisma.$queryRaw);
+      const querySpy = jest.spyOn(activePrisma, '$queryRaw').mockImplementation(((
+        ...args: unknown[]
+      ) => {
+        if (injectedDeadlock) {
+          injectedDeadlock = false;
+          return Promise.reject(
+            Object.assign(new Error('deadlock detected during booking CTE'), {
+              code: '40P01',
+            }),
+          );
+        }
+        return (originalQueryRaw as (...a: unknown[]) => unknown)(...args);
+      }) as typeof activePrisma.$queryRaw);
 
       try {
         const booking = await repo.bookTicketsAtomically({
@@ -395,7 +403,9 @@ describe('Database Constraints & Transaction Integrity (Neon PostgreSQL)', () =>
 
         const bookings = await activePrisma.booking.findMany({ where: { eventId: event.id } });
         expect(bookings).toHaveLength(1);
-        const reloadedEvent = await activePrisma.event.findUniqueOrThrow({ where: { id: event.id } });
+        const reloadedEvent = await activePrisma.event.findUniqueOrThrow({
+          where: { id: event.id },
+        });
         expect(reloadedEvent.seatsAvailable).toBe(8);
       } finally {
         querySpy.mockRestore();

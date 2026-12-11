@@ -94,8 +94,9 @@ export class PrismaBookingRepository implements BookingRepository {
     try {
       // Single-statement PostgreSQL data-modifying CTE executes UPDATE events + INSERT bookings
       // inside one atomic SQL transaction without holding row locks across extra network roundtrips.
-      const insertedRows = await withDeadlockRetry(() =>
-        prisma.$queryRaw<BookingQueryRow[]>`
+      const insertedRows = await withDeadlockRetry(
+        () =>
+          prisma.$queryRaw<BookingQueryRow[]>`
           WITH updated AS (
             UPDATE events
             SET seats_available = seats_available - ${input.tickets},

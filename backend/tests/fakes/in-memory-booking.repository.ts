@@ -20,7 +20,10 @@ import type { InMemoryEventRepository } from './in-memory-event.repository';
  */
 export class InMemoryBookingRepository implements BookingRepository {
   private readonly bookings = new Map<string, BookingRecord>();
-  private readonly idempotencyIndex = new Map<string, { eventId: string; tickets: number; bookingId: string }>();
+  private readonly idempotencyIndex = new Map<
+    string,
+    { eventId: string; tickets: number; bookingId: string }
+  >();
 
   constructor(private readonly eventRepository: InMemoryEventRepository) {}
 
@@ -30,7 +33,9 @@ export class InMemoryBookingRepository implements BookingRepository {
       const existingEntry = this.idempotencyIndex.get(cacheKey);
       if (existingEntry) {
         if (existingEntry.eventId !== input.eventId || existingEntry.tickets !== input.tickets) {
-          throw new ConflictError('Idempotency-Key cannot be reused with different booking details');
+          throw new ConflictError(
+            'Idempotency-Key cannot be reused with different booking details',
+          );
         }
         const existingBooking = this.bookings.get(existingEntry.bookingId);
         if (existingBooking) {
