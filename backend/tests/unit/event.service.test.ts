@@ -462,4 +462,187 @@ describe('EventService', () => {
       expect(adminEvents.map((e) => e.id)).toEqual([past.id, future.id]);
     });
   });
+
+  describe('searchEvents', () => {
+    const FIXED_NOW = new Date('2026-06-01T12:00:00.000Z');
+
+    async function seedSearchCatalog() {
+      const ctx = createEventService(FIXED_NOW);
+      const { eventService, eventRepository } = ctx;
+
+      const pastRock = await eventService.createEvent({
+        code: 'SRCH-PAST',
+        name: 'Rock Legends Past',
+        venue: 'Mumbai Arena',
+        category: 'CONCERT',
+        startsAt: '2026-05-20T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 100,
+      });
+      const deletedRock = await eventService.createEvent({
+        code: 'SRCH-DEL',
+        name: 'Rock Legends Deleted',
+        venue: 'Mumbai Arena',
+        category: 'CONCERT',
+        startsAt: '2026-06-12T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 100,
+      });
+      await eventRepository.softDeleteWithBookings(deletedRock.id, FIXED_NOW);
+
+      const indieRockMumbai = await eventService.createEvent({
+        code: 'SRCH-1',
+        name: 'Indie Rock Night',
+        venue: 'Mumbai Dome',
+        category: 'CONCERT',
+        startsAt: '2026-06-10T18:00:00.000Z',
+        ticketPricePaise: 100000,
+        seatsAvailable: 100,
+      });
+      const techConfBengaluru = await eventService.createEvent({
+        code: 'SRCH-2',
+        name: 'Cloud Tech Summit',
+        venue: 'Bengaluru Convention Center',
+        category: 'CONFERENCE',
+        startsAt: '2026-06-15T09:00:00.000Z',
+        ticketPricePaise: 250000,
+        seatsAvailable: 200,
+      });
+      const cricketMumbai = await eventService.createEvent({
+        code: 'SRCH-3',
+        name: 'Premier Cricket Final',
+        venue: 'Wankhede Stadium Mumbai',
+        category: 'SPORTS',
+        startsAt: '2026-06-20T14:30:00.000Z',
+        ticketPricePaise: 150000,
+        seatsAvailable: 500,
+      });
+      const theatreDelhi = await eventService.createEvent({
+        code: 'SRCH-4',
+        name: 'Rocking Shakespeare',
+        venue: 'Kamani Auditorium Delhi',
+        category: 'THEATRE',
+        startsAt: '2026-06-25T20:00:00.000Z',
+        ticketPricePaise: 75000,
+        seatsAvailable: 120,
+      });
+
+      return {
+        ...ctx,
+        pastRock,
+        deletedRock,
+        indieRockMumbai,
+        techConfBengaluru,
+        cricketMumbai,
+        theatreDelhi,
+      };
+    }
+
+    it('filters by name (case-insensitive partial) and excludes past and deleted events', async () => {
+      const { eventService, indieRockMumbai, theatreDelhi } = await seedSearchCatalog();
+
+      const results = await eventService.searchEvents({ name: '  rOcK ' });
+
+      expect(results.map((e) => e.id)).toEqual([indieRockMumbai.id, theatreDelhi.id]);
+    });
+
+    it('filters by venue (case-insensitive partial)', async () => {
+      const { eventService, indieRockMumbai, cricketMumbai } = await seedSearchCatalog();
+
+      const results = await eventService.searchEvents({ venue: 'mUmBaI' });
+
+      expect(results.map((e) => e.id)).toEqual([indieRockMumbai.id, cricketMumbai.id]);
+    });
+
+    it('filters by category (case-insensitive exact match)', async () => {
+      const { eventService, techConfBengaluru } = await seedSearchCatalog();
+
+      const results = await eventService.searchEvents({ category: '  conference ' });
+
+      expect(results.map((e) => e.id)).toEqual([techConfBengaluru.id]);
+    });
+
+    it('filters by inclusive UTC date range (normalizing date-only to end-of-day) and keeps past events excluded', async () => {
+      const { eventService, indieRockMumbai, techConfBengaluru } = await seedSearchCatalog();
+
+      const results = await eventService.searchEvents({
+        from: '2026-05-01',
+        to: '2026-06-15',
+      });
+
+      expect(results.map((e) => e.id)).toEqual([indieRockMumbai.id, techConfBengaluru.id]);
+    });
+
+    it('filters by inclusive price range in paise', async () => {
+      const { eventService, indieRockMumbai, cricketMumbai } = await seedSearchCatalog();
+
+      const results = await eventService.searchEvents({
+        minPrice: '100000',
+        maxPrice: '150000',
+      });
+
+      expect(results.map((e) => e.id)).toEqual([indieRockMumbai.id, cricketMumbai.id]);
+    });
+
+    it('combines multiple filters with logical AND', async () => {
+      const { eventService, indieRockMumbai, cricketMumbai } = await seedSearchCatalog();
+
+      const byVenueAndPrice = await eventService.searchEvents({
+        venue: 'mumbai',
+        minPrice: '120000',
+        maxPrice: '200000',
+      });
+      expect(byVenueAndPrice.map((e) => e.id)).toEqual([cricketMumbai.id]);
+
+      const byNameCategoryAndDate = await eventService.searchEvents({
+        name: 'rock',
+        category: 'concert',
+        from: '2026-06-01',
+        to: '2026-06-15',
+      });
+      expect(byNameCategoryAndDate.map((e) => e.id)).toEqual([indieRockMumbai.id]);
+    });
+
+    it.each([
+      {
+        caseName: 'minPrice greater than maxPrice',
+        query: { minPrice: '200000', maxPrice: '100000' },
+      },
+      {
+        caseName: 'from date after to date',
+        query: { from: '2026-06-20', to: '2026-06-10' },
+      },
+      {
+        caseName: 'malformed from date',
+        query: { from: 'not-a-date' },
+      },
+      {
+        caseName: 'impossible calendar date',
+        query: { to: '2026-02-30' },
+      },
+      {
+        caseName: 'negative minPrice',
+        query: { minPrice: '-50' },
+      },
+      {
+        caseName: 'decimal maxPrice',
+        query: { maxPrice: '99.5' },
+      },
+      {
+        caseName: 'non-numeric minPrice',
+        query: { minPrice: 'abc' },
+      },
+      {
+        caseName: 'unsupported category',
+        query: { category: 'WORKSHOP' },
+      },
+    ])('throws ValidationError (400) for $caseName', async ({ query }) => {
+      const { eventService } = await seedSearchCatalog();
+
+      const promise = eventService.searchEvents(query);
+
+      await expect(promise).rejects.toThrow(ValidationError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+    });
+  });
 });
