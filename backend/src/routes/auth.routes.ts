@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import type { AuthController } from '../controllers/auth.controller';
+import { methodNotAllowed } from '../middleware/method-not-allowed';
 
 export function createAuthRouter(
   authController: AuthController,
@@ -25,7 +26,9 @@ export function createAuthRouter(
   }
 
   router.post('/register', authController.register);
+  router.all('/register', methodNotAllowed(['POST']));
   router.post('/login', authController.login);
+  router.all('/login', methodNotAllowed(['POST']));
 
   return router;
 }

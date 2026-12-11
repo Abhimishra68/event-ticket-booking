@@ -1,6 +1,6 @@
 import type { ErrorRequestHandler } from 'express';
 import { ZodError } from 'zod';
-import { AppError } from '../errors/app-error';
+import { AppError, MethodNotAllowedError } from '../errors/app-error';
 import { mapZodDetails } from '../validators/zod-utils';
 
 interface ErrorPayload {
@@ -19,6 +19,9 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   void _next;
 
   if (err instanceof AppError) {
+    if (err instanceof MethodNotAllowedError) {
+      res.set('Allow', err.allowedMethods.join(', '));
+    }
     const payload: ErrorPayload = {
       error: {
         code: err.code,

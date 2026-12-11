@@ -50,3 +50,16 @@ export class ConflictError extends AppError {
     super(409, 'CONFLICT', message);
   }
 }
+
+export class MethodNotAllowedError extends AppError {
+  public readonly allowedMethods: string[];
+
+  constructor(allowedMethods: string[], message?: string) {
+    super(
+      405,
+      'METHOD_NOT_ALLOWED',
+      message ?? `Method not allowed. Allowed: ${allowedMethods.join(', ')}`,
+    );
+    this.allowedMethods = allowedMethods;
+  }
+}
