@@ -25,3 +25,4 @@ This directory documents the key architectural and behavioral decisions made for
 | [ADR-004](./ADR-004-past-events-booking-and-admin-edits.md) | Past Events Booking Restriction and Admin Edits | Accepted |
 | [ADR-005](./ADR-005-event-search-semantics.md) | Event Search Filtering Semantics (`GET /api/events/search`) | Accepted |
 | [ADR-006](./ADR-006-http-status-codes-and-error-contract.md) | HTTP Status Codes and Consistent Error Contract | Accepted |
+| [ADR-007](./ADR-007-atomic-conditional-update-for-booking-concurrency.md) | Atomic Conditional `UPDATE ... RETURNING` for Booking Concurrency | Accepted |
