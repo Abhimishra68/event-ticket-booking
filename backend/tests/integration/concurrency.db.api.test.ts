@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { createApp } from '../../src/app';
@@ -152,5 +153,56 @@ describe('Booking concurrency safety (Neon PostgreSQL integration)', () => {
     const totalTicketsConfirmed = confirmedBookings.reduce((sum, row) => sum + row.tickets, 0);
     expect(confirmedBookings).toHaveLength(2);
     expect(totalTicketsConfirmed).toBe(4);
+  });
+
+  it('refunds seats strictly once when 10 parallel requests cancel the same booking', async () => {
+    const prisma = getPrismaClient();
+    const [token] = await createUsersWithTokens(1, 'cancel-race');
+    if (!token) {
+      throw new Error('Expected test user token to be generated');
+    }
+
+    const event = await prisma.event.create({
+      data: {
+        code: `${CODE_PREFIX}CANCEL-10`,
+        name: 'Parallel Cancel Check',
+        venue: 'Arena',
+        category: 'CONFERENCE',
+        startsAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
+        ticketPricePaise: 100000,
+        seatsAvailable: 10,
+      },
+    });
+
+    const bookRes = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tickets: 3 });
+    expect(bookRes.status).toBe(201);
+
+    const afterBook = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(afterBook.seatsAvailable).toBe(7);
+
+    const bookingId = (bookRes.body as { id: string }).id;
+
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        request(app)
+          .post(`/api/bookings/${bookingId}/cancel`)
+          .set('Authorization', `Bearer ${token}`),
+      ),
+    );
+
+    const statuses = responses.map((res) => res.status);
+    expect(statuses.every((status) => status === 200 || status === 409)).toBe(true);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    expect(statuses.filter((status) => status === 409)).toHaveLength(9);
+
+    const bookingInDb = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId } });
+    expect(bookingInDb.status).toBe('CANCELLED');
+    expect(bookingInDb.cancelledAt).not.toBeNull();
+
+    const refreshedEvent = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(refreshedEvent.seatsAvailable).toBe(10);
   });
 });
