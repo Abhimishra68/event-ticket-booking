@@ -314,4 +314,58 @@ describe('EventService', () => {
       await expect(deletedPromise).rejects.toThrow(NotFoundError);
     });
   });
+
+  describe('deleteEvent', () => {
+    it('soft-deletes an active event and cancels all confirmed bookings while preserving history', async () => {
+      const { eventService, eventRepository } = createEventService();
+      const created = await eventService.createEvent({
+        code: 'EVT-DEL-1',
+        name: 'Delete Me',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 50000,
+        seatsAvailable: 100,
+      });
+
+      eventRepository.seedConfirmedBooking(created.id);
+      eventRepository.seedConfirmedBooking(created.id);
+
+      const result = await eventService.deleteEvent(created.id);
+
+      expect(result.eventId).toBe(created.id);
+      expect(result.deletedAt).toBeInstanceOf(Date);
+      expect(result.cancelledBookingsCount).toBe(2);
+
+      const storedEvent = await eventRepository.findById(created.id);
+      expect(storedEvent?.deletedAt).toEqual(result.deletedAt);
+
+      const bookings = eventRepository.getBookingsForEvent(created.id);
+      expect(bookings).toHaveLength(2);
+      expect(bookings.every((b) => b.status === 'CANCELLED' && b.cancelledAt !== null)).toBe(true);
+    });
+
+    it('throws NotFoundError (404) when deleting a non-existent or already soft-deleted event', async () => {
+      const { eventService } = createEventService();
+      const missingId = '22222222-2222-4222-8222-222222222222';
+
+      await expect(eventService.deleteEvent(missingId)).rejects.toThrow(NotFoundError);
+
+      const created = await eventService.createEvent({
+        code: 'EVT-DEL-2',
+        name: 'Delete Twice',
+        venue: 'Arena',
+        category: 'SPORTS',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+        seatsAvailable: 80,
+      });
+
+      await eventService.deleteEvent(created.id);
+
+      const secondDelete = eventService.deleteEvent(created.id);
+      await expect(secondDelete).rejects.toThrow(NotFoundError);
+      await expect(secondDelete).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
 });
