@@ -190,4 +190,44 @@ describe('Security, Headers, CORS, and Rate Limiting API', () => {
       process.env.CORS_ORIGIN = originalCors;
     }
   });
+
+  it('TC84 – returns 405 Method Not Allowed with Allow header for unsupported HTTP methods on known endpoints', async () => {
+    const app = createSecurityTestApp(false);
+    const token = jwt.sign(
+      { sub: '11111111-1111-4111-8111-111111111111', email: 'user@example.com', role: 'USER' },
+      'security-test-jwt-secret',
+      { expiresIn: '1h' },
+    );
+
+    const authGet = await request(app).get('/api/auth/login');
+    expect(authGet.status).toBe(405);
+    expect(authGet.headers.allow).toContain('POST');
+    expect(authGet.body.error.code).toBe('METHOD_NOT_ALLOWED');
+
+    const eventsPatch = await request(app)
+      .patch('/api/events')
+      .set('Authorization', `Bearer ${token}`);
+    expect(eventsPatch.status).toBe(405);
+    expect(eventsPatch.headers.allow).toContain('GET');
+    expect(eventsPatch.headers.allow).toContain('POST');
+    expect(eventsPatch.body.error.code).toBe('METHOD_NOT_ALLOWED');
+
+    const bookGet = await request(app)
+      .get('/api/events/11111111-1111-4111-8111-111111111111/book')
+      .set('Authorization', `Bearer ${token}`);
+    expect(bookGet.status).toBe(405);
+    expect(bookGet.body.error.code).toBe('METHOD_NOT_ALLOWED');
+
+    const bookingsDel = await request(app)
+      .delete('/api/bookings/me')
+      .set('Authorization', `Bearer ${token}`);
+    expect(bookingsDel.status).toBe(405);
+    expect(bookingsDel.headers.allow).toContain('GET');
+
+    const cancelGet = await request(app)
+      .get('/api/bookings/11111111-1111-4111-8111-111111111111/cancel')
+      .set('Authorization', `Bearer ${token}`);
+    expect(cancelGet.status).toBe(405);
+    expect(cancelGet.body.error.code).toBe('METHOD_NOT_ALLOWED');
+  });
 });
