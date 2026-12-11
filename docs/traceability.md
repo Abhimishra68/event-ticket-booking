@@ -47,13 +47,13 @@ This document maps every requirement from the Incubyte *"TDD Kata: Event Ticket 
 
 ---
 
-## 4. Security & Error Handling Baseline
+## 4. Security, API Docs & Error Handling Baseline
 
 | Req ID | Requirement Description | ADR | Planned Test Suite & Cases | Status |
 |---|---|---|---|---|
-| REQ-SEC-01 | Centralized domain errors mapped in global error middleware to `{ error: { code, message, details? } }` with zero stack traces leaked | ADR-006 | HTTP API (`tests/api/auth.api.test.ts`, `tests/api/security.api.test.ts`): verifies `VALIDATION_ERROR` (including malformed JSON), `UNAUTHORIZED`, `FORBIDDEN`, and `CONFLICT` JSON envelopes with zero stack traces | Covered (GREEN — HTTP API) |
-| REQ-SEC-02 | `helmet` security headers and strict env-driven CORS allow-list | — | HTTP API (`backend/tests/api/security.api.test.ts`): verifies `x-content-type-options`, `x-frame-options`, hidden `x-powered-by`, allowed origin credentials, and disallowed origin rejection | Covered (GREEN — HTTP API) |
-| REQ-SEC-03 | Strict Zod validation on body, params (UUID/ID format), and query strings | ADR-006 | PostgreSQL Integration (`tests/integration/events.db.api.test.ts`, `tests/integration/events.search.db.api.test.ts`, `tests/integration/bookings.db.api.test.ts`): invalid UUID params, disallowed `seatsAvailable`, invalid search query params, invalid booking `tickets`, invalid `/cancel` UUID, and invalid `add-seats` counts return `400` | Covered (GREEN — all event, search, booking, cancel & add-seats routes) |
+| REQ-SEC-01 | Centralized domain errors mapped in global error middleware to `{ error: { code, message, details? } }` with zero stack traces leaked (including 404 routes, 413 payload limit, and unhandled 500s in production) | ADR-006 | HTTP API (`backend/tests/api/auth.api.test.ts`, `backend/tests/api/security.api.test.ts`): verifies `VALIDATION_ERROR` (including malformed JSON), `UNAUTHORIZED`, `FORBIDDEN`, `CONFLICT`, unknown-route JSON `NOT_FOUND` (404), `PAYLOAD_TOO_LARGE` (413), and `INTERNAL_ERROR` (500) in `NODE_ENV=production` with zero stack traces or secret leakage | Covered (GREEN — HTTP API) |
+| REQ-SEC-02 | `helmet` security headers, strict env-driven CORS allow-list (filtering blank/wildcard origins), and production `JWT_SECRET` startup guard | — | HTTP API (`backend/tests/api/security.api.test.ts`): verifies `x-content-type-options`, `x-frame-options`, hidden `x-powered-by`, allowed/disallowed origins, blank-entry filtering in `CORS_ORIGIN`, and fail-fast startup in `production` without `JWT_SECRET` | Covered (GREEN — HTTP API) |
+| REQ-SEC-03 | Strict Zod validation on body, params (UUID/ID format), and query strings across all routes, plus interactive OpenAPI 3.0 docs at `/api/docs` | ADR-006 | Integration (`events.db.api.test.ts`, `events.search.db.api.test.ts`, `bookings.db.api.test.ts`) & API (`docs.api.test.ts`): validates all body/param/query schemas via Zod and verifies Swagger UI HTML (`/api/docs/`) + OpenAPI 3.0 spec (`/api/docs.json`) covering all endpoints | Covered (GREEN — all routes & `/api/docs`) |
 
 ---
 

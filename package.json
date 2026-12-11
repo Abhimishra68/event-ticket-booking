@@ -1,6 +1,23 @@
 {
+  "name": "event-ticket-booking",
+  "version": "1.0.0",
+  "private": true,
+  "description": "StagePass — Full-stack Event Ticket Booking System (Incubyte TDD Kata)",
+  "scripts": {
+    "setup": "npm install && npm --prefix backend install && npm --prefix frontend install && npm --prefix backend run prisma:generate",
+    "dev": "concurrently --kill-others-on-fail --names \"API,WEB\" --prefix-colors \"cyan,magenta\" \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "db:migrate": "npm --prefix backend run prisma:migrate:deploy",
+    "db:seed": "npm --prefix backend run prisma:seed",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
+    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build"
+  },
   "dependencies": {
     "@neon/config": "^1.14.20",
     "@neon/env": "^2.1.23"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
   }
 }
