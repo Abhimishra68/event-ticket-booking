@@ -209,4 +209,84 @@ describe('BookingService', () => {
       expect(secondBooking.totalPricePaise).toBe(90000);
     });
   });
+
+  describe('listMyBookings', () => {
+    it('returns only the logged-in user bookings with event details ordered newest bookedAt first', async () => {
+      let currentNow = new Date('2026-06-01T12:00:00.000Z');
+      const eventRepository = new InMemoryEventRepository();
+      const bookingRepository = new InMemoryBookingRepository(eventRepository);
+      const eventService = new EventService(eventRepository, () => currentNow);
+      const bookingService = new BookingService(bookingRepository, () => currentNow);
+
+      const otherUserId = '22222222-2222-4222-8222-222222222222';
+
+      const eventOne = await eventService.createEvent({
+        code: 'MY-EVT-1',
+        name: 'First Concert',
+        venue: 'Hall A',
+        category: 'CONCERT',
+        startsAt: '2026-06-20T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 20,
+      });
+
+      const eventTwo = await eventService.createEvent({
+        code: 'MY-EVT-2',
+        name: 'Second Conference',
+        venue: 'Hall B',
+        category: 'CONFERENCE',
+        startsAt: '2026-06-22T10:00:00.000Z',
+        ticketPricePaise: 75000,
+        seatsAvailable: 30,
+      });
+
+      const firstBooking = await bookingService.bookTickets(USER_ID, eventOne.id, { tickets: 2 });
+
+      currentNow = new Date('2026-06-01T13:00:00.000Z');
+      await bookingService.bookTickets(otherUserId, eventTwo.id, { tickets: 1 });
+
+      currentNow = new Date('2026-06-01T14:00:00.000Z');
+      const secondBooking = await bookingService.bookTickets(USER_ID, eventTwo.id, { tickets: 3 });
+
+      const mine = await bookingService.listMyBookings(USER_ID);
+
+      expect(mine).toHaveLength(2);
+      expect(mine[0]).toMatchObject({
+        id: secondBooking.id,
+        userId: USER_ID,
+        eventId: eventTwo.id,
+        tickets: 3,
+        event: {
+          id: eventTwo.id,
+          code: 'MY-EVT-2',
+          name: 'Second Conference',
+          venue: 'Hall B',
+          category: 'CONFERENCE',
+          startsAt: eventTwo.startsAt,
+          deletedAt: null,
+        },
+      });
+      expect(mine[1]).toMatchObject({
+        id: firstBooking.id,
+        userId: USER_ID,
+        eventId: eventOne.id,
+        tickets: 2,
+        event: {
+          id: eventOne.id,
+          code: 'MY-EVT-1',
+          name: 'First Concert',
+          venue: 'Hall A',
+          category: 'CONCERT',
+          startsAt: eventOne.startsAt,
+          deletedAt: null,
+        },
+      });
+    });
+
+    it('returns an empty array when the user has no bookings', async () => {
+      const { bookingService } = createBookingTestContext();
+      const mine = await bookingService.listMyBookings(USER_ID);
+      expect(mine).toEqual([]);
+    });
+  });
 });

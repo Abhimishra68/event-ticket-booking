@@ -262,4 +262,132 @@ describe('Bookings Real PostgreSQL Integration API', () => {
     const afterSecondBook = await prisma.event.findUnique({ where: { id: event.id } });
     expect(afterSecondBook?.seatsAvailable).toBe(15);
   });
+
+  describe('GET /api/bookings/me', () => {
+    it('returns 401 when unauthenticated', async () => {
+      const res = await request(app).get('/api/bookings/me');
+      expect(res.status).toBe(401);
+    });
+
+    it('returns 200 with only the logged-in user bookings and event details', async () => {
+      const { user: alice, token: aliceToken } = await createTestUser('alice-me', 'USER');
+      const { token: bobToken } = await createTestUser('bob-me', 'USER');
+
+      const eventOne = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}ME-1`,
+          name: 'Alpha Jazz Night',
+          venue: 'Blue Note',
+          category: 'CONCERT',
+          startsAt: new Date(Date.now() + 24 * HOUR_MS),
+          ticketPricePaise: 40000,
+          seatsAvailable: 20,
+        },
+      });
+      const eventTwo = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}ME-2`,
+          name: 'Beta Tech Summit',
+          venue: 'Convention Center',
+          category: 'CONFERENCE',
+          startsAt: new Date(Date.now() + 48 * HOUR_MS),
+          ticketPricePaise: 90000,
+          seatsAvailable: 50,
+        },
+      });
+
+      const aliceBook1 = await request(app)
+        .post(`/api/events/${eventOne.id}/book`)
+        .set('Authorization', `Bearer ${aliceToken}`)
+        .send({ tickets: 2 });
+      expect(aliceBook1.status).toBe(201);
+
+      const bobBook = await request(app)
+        .post(`/api/events/${eventTwo.id}/book`)
+        .set('Authorization', `Bearer ${bobToken}`)
+        .send({ tickets: 1 });
+      expect(bobBook.status).toBe(201);
+
+      const aliceBook2 = await request(app)
+        .post(`/api/events/${eventTwo.id}/book`)
+        .set('Authorization', `Bearer ${aliceToken}`)
+        .send({ tickets: 3 });
+      expect(aliceBook2.status).toBe(201);
+
+      const meRes = await request(app)
+        .get('/api/bookings/me')
+        .set('Authorization', `Bearer ${aliceToken}`);
+
+      expect(meRes.status).toBe(200);
+      expect(Array.isArray(meRes.body)).toBe(true);
+      expect(meRes.body).toHaveLength(2);
+      const returnedIds = (meRes.body as Array<{ id: string }>).map((b) => b.id);
+      expect(returnedIds).toContain(aliceBook1.body.id);
+      expect(returnedIds).toContain(aliceBook2.body.id);
+      expect(returnedIds).not.toContain(bobBook.body.id);
+
+      for (const item of meRes.body as Array<Record<string, unknown>>) {
+        expect(item.userId).toBe(alice.id);
+        expect(item.event).toEqual(
+          expect.objectContaining({
+            id: expect.any(String),
+            code: expect.any(String),
+            name: expect.any(String),
+            venue: expect.any(String),
+            category: expect.any(String),
+            startsAt: expect.any(String),
+            deletedAt: null,
+          }),
+        );
+      }
+    });
+
+    it('preserves and returns CANCELLED booking history after an admin soft-deletes the event (ADR-002)', async () => {
+      const { user, token: userToken } = await createTestUser('history-user', 'USER');
+      const { token: adminToken } = await createTestUser('history-admin', 'ADMIN');
+
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}ME-DEL`,
+          name: 'Cancelled Show History',
+          venue: 'City Arena',
+          category: 'THEATRE',
+          startsAt: new Date(Date.now() + 36 * HOUR_MS),
+          ticketPricePaise: 60000,
+          seatsAvailable: 15,
+        },
+      });
+
+      const bookRes = await request(app)
+        .post(`/api/events/${event.id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 2 });
+      expect(bookRes.status).toBe(201);
+
+      const deleteRes = await request(app)
+        .delete(`/api/events/${event.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(deleteRes.status).toBe(200);
+
+      const meRes = await request(app)
+        .get('/api/bookings/me')
+        .set('Authorization', `Bearer ${userToken}`);
+
+      expect(meRes.status).toBe(200);
+      expect(meRes.body).toHaveLength(1);
+      expect(meRes.body[0]).toMatchObject({
+        id: bookRes.body.id,
+        userId: user.id,
+        eventId: event.id,
+        tickets: 2,
+        status: 'CANCELLED',
+        event: {
+          id: event.id,
+          code: event.code,
+          name: 'Cancelled Show History',
+          deletedAt: expect.any(String),
+        },
+      });
+    });
+  });
 });
