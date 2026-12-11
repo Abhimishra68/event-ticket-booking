@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client';
 import { AuthProvider } from '../context/AuthContext';
@@ -72,11 +72,17 @@ function seedUserSession() {
   );
 }
 
-function renderDashboard() {
+function LocationSearchObserver() {
+  const location = useLocation();
+  return <output data-testid="location-search">{location.search}</output>;
+}
+
+function renderDashboard(initialEntry = '/') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <AuthProvider>
         <EventsDashboardPage />
+        <LocationSearchObserver />
       </AuthProvider>
     </MemoryRouter>,
   );
@@ -89,17 +95,29 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     seedUserSession();
   });
 
-  it('fetches and renders upcoming event details, empty state, and API error state', async () => {
-    vi.mocked(apiClient.listEvents).mockResolvedValueOnce(UPCOMING_EVENTS);
+  it('shows loading skeletons while fetching, then renders upcoming event details, disabled sold-out Book reason, empty state, and API error state', async () => {
+    let resolveFirstFetch: (events: EventDto[]) => void;
+    const pendingPromise = new Promise<EventDto[]>((resolve) => {
+      resolveFirstFetch = resolve;
+    });
+    vi.mocked(apiClient.listEvents).mockReturnValueOnce(pendingPromise);
 
     renderDashboard();
+    expect(screen.getByLabelText(/loading upcoming events/i)).toBeInTheDocument();
+
+    resolveFirstFetch!(UPCOMING_EVENTS);
 
     expect(await screen.findByText('Midnight Rock Live')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/loading upcoming events/i)).not.toBeInTheDocument();
     expect(screen.getByText('ROCK-2027')).toBeInTheDocument();
     expect(screen.getByText(/dy patil stadium/i)).toBeInTheDocument();
     expect(screen.getByText(/42 seats left/i)).toBeInTheDocument();
     expect(screen.getByText('Cloud Engineering Summit')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /sold out/i })).toBeDisabled();
+
+    const bookButtons = screen.getAllByRole('button', { name: /^book$/i });
+    expect(bookButtons[0]).toBeEnabled();
+    expect(bookButtons[1]).toBeDisabled();
+    expect(screen.getByText(/sold out/i)).toBeInTheDocument();
 
     vi.mocked(apiClient.listEvents).mockResolvedValueOnce([]);
     renderDashboard();
@@ -112,7 +130,7 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load events');
   });
 
-  it('submits search filters with paise price conversion, validates inverted ranges, and resets cleanly', async () => {
+  it('persists search filters in the URL, validates inverted ranges, and resets URL cleanly', async () => {
     const user = userEvent.setup();
     vi.mocked(apiClient.listEvents).mockResolvedValue(UPCOMING_EVENTS);
     vi.mocked(apiClient.searchEvents).mockResolvedValueOnce([UPCOMING_EVENTS[0]!]);
@@ -152,6 +170,15 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
       });
     });
 
+    const urlSearch = screen.getByTestId('location-search').textContent ?? '';
+    expect(urlSearch).toContain('name=Rock');
+    expect(urlSearch).toContain('venue=Stadium');
+    expect(urlSearch).toContain('category=CONCERT');
+    expect(urlSearch).toContain('from=2027-07-01');
+    expect(urlSearch).toContain('to=2027-07-31');
+    expect(urlSearch).toContain('minPrice=1000');
+    expect(urlSearch).toContain('maxPrice=2000');
+
     await waitFor(() => {
       expect(screen.queryByText('Cloud Engineering Summit')).not.toBeInTheDocument();
     });
@@ -160,6 +187,27 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     await waitFor(() => {
       expect(apiClient.listEvents).toHaveBeenCalledTimes(2);
     });
+    expect(screen.getByTestId('location-search').textContent).toBe('');
+  });
+
+  it('hydrates search filters from shared URL query string and calls /api/events/search on mount', async () => {
+    vi.mocked(apiClient.searchEvents).mockResolvedValueOnce([UPCOMING_EVENTS[0]!]);
+
+    renderDashboard('/?name=Rock&category=CONCERT&minPrice=1000');
+
+    await waitFor(() => {
+      expect(apiClient.searchEvents).toHaveBeenCalledWith({
+        name: 'Rock',
+        category: 'CONCERT',
+        minPrice: 100000,
+      });
+    });
+    expect(apiClient.listEvents).not.toHaveBeenCalled();
+
+    expect(await screen.findByText('Midnight Rock Live')).toBeInTheDocument();
+    expect(screen.getByLabelText(/event name/i)).toHaveValue('Rock');
+    expect(screen.getByLabelText(/category/i)).toHaveValue('CONCERT');
+    expect(screen.getByLabelText(/min price/i)).toHaveValue('1000');
   });
 
   it('books tickets through BookModal and updates remaining seats on the dashboard', async () => {

@@ -32,7 +32,7 @@ const BASE_EVENT: EventDto = {
 };
 
 describe('EventCard & BookModal', () => {
-  it('disables Book button when sold out or when event has already started', () => {
+  it('disables Book button with a reason label when sold out or when event has already started', () => {
     const { rerender } = render(
       <EventCard
         event={{ ...BASE_EVENT, seatsAvailable: 0 }}
@@ -40,7 +40,9 @@ describe('EventCard & BookModal', () => {
         onBookClick={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /sold out/i })).toBeDisabled();
+    const soldOutBookBtn = screen.getByRole('button', { name: /^book$/i });
+    expect(soldOutBookBtn).toBeDisabled();
+    expect(screen.getByText(/sold out/i)).toBeInTheDocument();
 
     rerender(
       <EventCard
@@ -49,7 +51,9 @@ describe('EventCard & BookModal', () => {
         onBookClick={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /started/i })).toBeDisabled();
+    const startedBookBtn = screen.getByRole('button', { name: /^book$/i });
+    expect(startedBookBtn).toBeDisabled();
+    expect(screen.getByText(/already started/i)).toBeInTheDocument();
 
     rerender(
       <EventCard
@@ -59,6 +63,7 @@ describe('EventCard & BookModal', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /^book$/i })).toBeEnabled();
+    expect(screen.queryByText(/already started/i)).not.toBeInTheDocument();
   });
 
   it('validates ticket range 1..seatsAvailable, shows live total, and surfaces API errors', async () => {
