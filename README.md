@@ -189,7 +189,7 @@ npm run build       # Production TypeScript & Vite bundle builds
 | Layer | Suite | Scope | Verified Result |
 |---|---|---|---|
 | **Backend** | `npm --prefix backend test` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/413/500, Swagger `/api/docs`, PostgreSQL integration, & 20-request parallel concurrency tests | **13 suites, 152 tests passed** |
-| **Frontend** | `npm --prefix frontend test` | Vitest + React Testing Library covering Auth/RBAC, Upcoming Events & URL-persisted Search filters, BookModal & disabled sold-out/past states, My Bookings cancellation rules, and Admin CRUD | **6 test files, 22 tests passed** |
+| **Frontend** | `npm --prefix frontend test` | Vitest + React Testing Library covering Auth/RBAC, Upcoming Events & URL-persisted Search filters, BookModal quantity limits/confirmation & disabled sold-out/past states, My Bookings cancel confirmation dialog, and Admin CRUD | **6 test files, 24 tests passed** |
 | **E2E & Screenshots** | [`e2e/README.md`](./e2e/README.md) | Playwright end-to-end browser journeys and responsive desktop/mobile screenshots | Scheduled for final QA phase |
 
 ---
