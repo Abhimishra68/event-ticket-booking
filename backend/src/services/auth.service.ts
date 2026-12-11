@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { ConflictError } from '../errors/app-error';
 import type { UserRecord, UserRepository, UserRole } from '../repositories/user.repository';
 
 export interface RegisterInput {
@@ -44,6 +45,10 @@ function toPublicUser(user: UserRecord): PublicUserDto {
   };
 }
 
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 export class AuthService {
   private readonly bcryptSaltRounds: number;
 
@@ -55,10 +60,18 @@ export class AuthService {
   }
 
   async register(input: RegisterInput): Promise<PublicUserDto> {
+    const normalizedName = input.name.trim();
+    const normalizedEmail = normalizeEmail(input.email);
+
+    const existing = await this.userRepository.findByEmail(normalizedEmail);
+    if (existing) {
+      throw new ConflictError('An account with this email already exists');
+    }
+
     const passwordHash = await bcrypt.hash(input.password, this.bcryptSaltRounds);
     const created = await this.userRepository.create({
-      name: input.name,
-      email: input.email,
+      name: normalizedName,
+      email: normalizedEmail,
       passwordHash,
       role: 'USER',
     });
