@@ -1,4 +1,4 @@
-import { ConflictError, ValidationError } from '../../src/errors/app-error';
+import { ConflictError, NotFoundError, ValidationError } from '../../src/errors/app-error';
 import { BookingService } from '../../src/services/booking.service';
 import { EventService } from '../../src/services/event.service';
 import { InMemoryBookingRepository } from '../fakes/in-memory-booking.repository';
@@ -113,6 +113,66 @@ describe('BookingService', () => {
 
       const afterZero = await eventRepository.findById(soldOutEvent.id);
       expect(afterZero?.seatsAvailable).toBe(0);
+    });
+
+    it('rejects booking an event in the past or starting at exact server UTC now with 409 and leaves seats unchanged', async () => {
+      const { bookingService, eventService, eventRepository } = createBookingTestContext();
+
+      const pastEvent = await eventService.createEvent({
+        code: 'BKG-PAST',
+        name: 'Past Event',
+        venue: 'Hall',
+        category: 'CONFERENCE',
+        startsAt: '2026-06-01T11:59:59.000Z',
+        ticketPricePaise: 25000,
+        seatsAvailable: 20,
+      });
+
+      const boundaryEvent = await eventService.createEvent({
+        code: 'BKG-BOUNDARY',
+        name: 'Starting Now',
+        venue: 'Hall',
+        category: 'CONFERENCE',
+        startsAt: FIXED_NOW.toISOString(),
+        ticketPricePaise: 25000,
+        seatsAvailable: 20,
+      });
+
+      await expect(
+        bookingService.bookTickets(USER_ID, pastEvent.id, { tickets: 2 }),
+      ).rejects.toThrow(ConflictError);
+      await expect(
+        bookingService.bookTickets(USER_ID, boundaryEvent.id, { tickets: 2 }),
+      ).rejects.toThrow(ConflictError);
+
+      expect((await eventRepository.findById(pastEvent.id))?.seatsAvailable).toBe(20);
+      expect((await eventRepository.findById(boundaryEvent.id))?.seatsAvailable).toBe(20);
+    });
+
+    it('rejects booking a soft-deleted or non-existent event with NotFoundError (404)', async () => {
+      const { bookingService, eventService, eventRepository } = createBookingTestContext();
+
+      const deletedEvent = await eventService.createEvent({
+        code: 'BKG-DELETED',
+        name: 'Deleted Event',
+        venue: 'Hall',
+        category: 'SPORTS',
+        startsAt: '2026-06-10T18:00:00.000Z',
+        ticketPricePaise: 40000,
+        seatsAvailable: 15,
+      });
+      await eventService.deleteEvent(deletedEvent.id);
+
+      await expect(
+        bookingService.bookTickets(USER_ID, deletedEvent.id, { tickets: 1 }),
+      ).rejects.toThrow(NotFoundError);
+      expect((await eventRepository.findById(deletedEvent.id))?.seatsAvailable).toBe(15);
+
+      await expect(
+        bookingService.bookTickets(USER_ID, '99999999-9999-4999-8999-999999999999', {
+          tickets: 1,
+        }),
+      ).rejects.toThrow(NotFoundError);
     });
   });
 });
