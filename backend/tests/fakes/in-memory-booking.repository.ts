@@ -1,0 +1,75 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  BookingRecord,
+  BookingRepository,
+  BookingWithEventRecord,
+  BookTicketsInput,
+} from '../../src/repositories/booking.repository';
+import type { InMemoryEventRepository } from './in-memory-event.repository';
+
+/**
+ * In-memory BookingRepository fake linked to InMemoryEventRepository for isolated unit tests.
+ */
+export class InMemoryBookingRepository implements BookingRepository {
+  private readonly bookings = new Map<string, BookingRecord>();
+
+  constructor(private readonly eventRepository: InMemoryEventRepository) {}
+
+  async bookTicketsAtomically(input: BookTicketsInput): Promise<BookingRecord> {
+    const event = this.eventRepository.getMutableEventForTest(input.eventId);
+    if (!event) {
+      throw new Error('Event missing in fake store');
+    }
+
+    event.seatsAvailable -= input.tickets;
+
+    const unitPricePaise = event.ticketPricePaise;
+    const totalPricePaise = unitPricePaise * input.tickets;
+
+    const record: BookingRecord = {
+      id: randomUUID(),
+      userId: input.userId,
+      eventId: input.eventId,
+      tickets: input.tickets,
+      unitPricePaise,
+      totalPricePaise,
+      status: 'CONFIRMED',
+      bookedAt: input.now,
+      cancelledAt: null,
+    };
+
+    this.bookings.set(record.id, record);
+    return { ...record };
+  }
+
+  async findById(id: string): Promise<BookingRecord | null> {
+    const booking = this.bookings.get(id);
+    return booking ? { ...booking } : null;
+  }
+
+  async findByUserId(userId: string): Promise<BookingWithEventRecord[]> {
+    const results: BookingWithEventRecord[] = [];
+    for (const booking of this.bookings.values()) {
+      if (booking.userId !== userId) {
+        continue;
+      }
+      const event = this.eventRepository.getMutableEventForTest(booking.eventId);
+      if (!event) {
+        continue;
+      }
+      results.push({
+        ...booking,
+        event: {
+          id: event.id,
+          code: event.code,
+          name: event.name,
+          venue: event.venue,
+          category: event.category,
+          startsAt: event.startsAt,
+          deletedAt: event.deletedAt,
+        },
+      });
+    }
+    return results.sort((a, b) => b.bookedAt.getTime() - a.bookedAt.getTime());
+  }
+}

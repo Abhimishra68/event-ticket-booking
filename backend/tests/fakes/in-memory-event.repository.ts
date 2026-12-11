@@ -43,6 +43,10 @@ export class InMemoryEventRepository implements EventRepository {
     return this.bookings.filter((b) => b.eventId === eventId).map((b) => ({ ...b }));
   }
 
+  getMutableEventForTest(id: string): EventRecord | null {
+    return this.events.get(id) ?? null;
+  }
+
   async findById(id: string): Promise<EventRecord | null> {
     const event = this.events.get(id);
     return event ? { ...event } : null;
