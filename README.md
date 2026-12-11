@@ -2,6 +2,8 @@
 
 Full-stack **Event Ticket Booking System** built using strict **Red → Green → Refactor TDD**, layered Clean Architecture, concurrency-safe PostgreSQL transactions, and a responsive React + TypeScript + Tailwind CSS interface.
 
+- **Live Frontend (Vercel):** https://event-ticket-booking-dusky.vercel.app
+- **Live API & Swagger Docs (Render):** https://stagepass-api-4jwx.onrender.com/api/docs/ ([Health check](https://stagepass-api-4jwx.onrender.com/api/health))
 - **Architecture Decision Records:** [`docs/decisions/`](./docs/decisions/README.md) (`ADR-001` through `ADR-007`)
 - **Requirements Traceability Matrix:** [`docs/traceability.md`](./docs/traceability.md)
 - **Adversarial Test Matrix (`TC01`–`TC100`):** [`docs/adversarial-test-matrix.md`](./docs/adversarial-test-matrix.md)
@@ -207,7 +209,7 @@ For detailed file-by-file breakdowns, code coverage tables, and the full 100-sce
 | Layer | Suite | Scope | Verified Result |
 |---|---|---|---|
 | **Backend** | `npm --prefix backend run test:coverage` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/405/413/500, Swagger `/api/docs`, Neon PostgreSQL integration, literal wildcard search matching, cancel `INT4` overflow rollback, ACID trigger rollbacks, `CHECK`/`FK` integrity, & 200-request parallel concurrency bursts | **16 suites, 197 tests passed** (**92.98% stmts**, **98.82% services**) |
-| **Frontend** | `npm --prefix frontend run test:coverage` | Vitest + React Testing Library covering Auth/RBAC/Logout/Mid-session `401` expiry (`TC96`), `apiClient` `15s` timeout & error resilience, Upcoming Events & URL Search/Reset, modal keyboard focus traps (`useDialogFocus`), BookModal/Admin/Cancel double-submit locks, `Idempotency-Key`, stale `409` live sync (`TC94`), XSS JSX escaping (`TC82`), network failures (`TC87`), Admin CRUD, & Toast feedback | **8 test files, 44 tests passed** (**88.09% stmts**, **94.55% components**) |
+| **Frontend** | `npm --prefix frontend run test:coverage` | Vitest + React Testing Library covering Auth/RBAC/Logout/Mid-session `401` expiry (`TC96`), `apiClient` `60s` timeout & URL normalization, Upcoming Events & URL Search/Reset, modal keyboard focus traps (`useDialogFocus`), BookModal/Admin/Cancel double-submit locks, `Idempotency-Key`, stale `409` live sync (`TC94`), XSS JSX escaping (`TC82`), network failures (`TC87`), Admin CRUD, & Toast feedback | **8 test files, 45 tests passed** (**88.11% stmts**, **94.55% components**) |
 | **E2E (Real Chrome)** | `npm run test:e2e` ([`e2e/README.md`](./e2e/README.md)) | Playwright full booking lifecycle (`TC100`), over-booking refusal (Journey 2), Admin CRUD & ADR-002 soft-delete history (Journey 3), XSS check (`TC82`), responsive checks (`TC90`), & adversarial QA (wildcards/weird inputs, double-clicks, expired JWT, two-tab last-seat race, network-drop retry, Back/Forward/Refresh URL sync, modal keyboard trap) | **3 spec files, 10 / 10 E2E tests passed** |
 
 ---
