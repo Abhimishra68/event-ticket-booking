@@ -1,0 +1,30 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Test & coverage artifacts
+coverage/
+playwright-report/
+test-results/
+.nyc_output/
+
+# Prisma local artifacts
+prisma/*.db*
+
+# Logs & OS temp files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.swp
+.tmp-commit-msg
