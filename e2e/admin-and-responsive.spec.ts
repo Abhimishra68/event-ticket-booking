@@ -44,6 +44,11 @@ test.describe('REQ-E2E-02 / TC82 / TC90 – Admin Lifecycle, XSS Safety & Multi-
           innerWidth: window.innerWidth,
         }));
         expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+        if (vp.name === 'mobile' && route === '/admin') {
+          await expect(page.getByRole('heading', { name: /admin event management/i })).toBeVisible();
+          await expect(page.locator('article').first()).toBeVisible();
+          await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'admin-mobile.png'), fullPage: false });
+        }
       }
       if (vp.name === 'mobile') {
         await page.goto('/');

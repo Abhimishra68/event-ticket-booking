@@ -57,6 +57,7 @@ test.describe('TC100 / TC88 / TC96 – Full User Booking Lifecycle in Real Brows
     expect(initialSeats).toBeGreaterThanOrEqual(2);
 
     // 5. Book 2 tickets, verify live total calculation, confirm, and check decremented seats
+    await page.setViewportSize({ width: 1280, height: 800 });
     await targetCard.getByRole('button', { name: /^book$/i }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -64,6 +65,12 @@ test.describe('TC100 / TC88 / TC96 – Full User Booking Lifecycle in Real Brows
     const qtyInput = dialog.getByLabel(/number of tickets/i);
     await qtyInput.fill('2');
     await expect(dialog.getByText(/5,998/)).toBeVisible();
+
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'book-modal-desktop.png'), fullPage: false });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(dialog).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'book-modal-mobile.png'), fullPage: false });
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     await dialog.getByRole('button', { name: /confirm booking/i }).click();
     await expect(dialog.getByText(/booking confirmed!/i)).toBeVisible();
@@ -79,6 +86,11 @@ test.describe('TC100 / TC88 / TC96 – Full User Booking Lifecycle in Real Brows
     await expect(myBookingCard.getByText(/2 tickets/i)).toBeVisible();
     await expect(myBookingCard.getByText(/5,998/)).toBeVisible();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'bookings-desktop.png'), fullPage: false });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(myBookingCard).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'bookings-mobile.png'), fullPage: false });
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     await myBookingCard.getByRole('button', { name: /cancel booking/i }).click();
     const cancelDialog = page.getByRole('dialog');
