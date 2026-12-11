@@ -50,9 +50,22 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
 
   const text = await response.text();
-  const parsed = text ? (JSON.parse(text) as unknown) : null;
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as unknown;
+    } catch {
+      parsed = null;
+    }
+  }
 
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith('/auth/') && typeof window !== 'undefined') {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      localStorage.removeItem(USER_STORAGE_KEY);
+      window.dispatchEvent(new CustomEvent('stagepass:unauthorized'));
+    }
+
     const errBody = parsed as Partial<ApiErrorBody> | null;
     const code = errBody?.error?.code ?? 'REQUEST_FAILED';
     const message = errBody?.error?.message ?? `Request failed with status ${response.status}`;

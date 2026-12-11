@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -211,7 +211,9 @@ describe('Auth Pages & Protected Routing', () => {
     renderWithRouter('/');
     expect(await screen.findByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
 
-    window.dispatchEvent(new CustomEvent('stagepass:unauthorized'));
+    act(() => {
+      window.dispatchEvent(new CustomEvent('stagepass:unauthorized'));
+    });
 
     expect(await screen.findByRole('heading', { name: /sign in/i })).toBeInTheDocument();
     expect(localStorage.getItem('stagepass_token')).toBeNull();

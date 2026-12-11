@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client';
 import type { PublicUserDto } from '../types/api';
 
@@ -89,6 +97,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(USER_STORAGE_KEY);
     setSession({ token: null, user: null });
   }, []);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      logout();
+    };
+    window.addEventListener('stagepass:unauthorized', handleUnauthorized);
+    return () => {
+      window.removeEventListener('stagepass:unauthorized', handleUnauthorized);
+    };
+  }, [logout]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
