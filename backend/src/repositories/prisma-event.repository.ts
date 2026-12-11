@@ -38,34 +38,50 @@ export class PrismaEventRepository implements EventRepository {
 
   async searchUpcoming(now: Date, filter: EventSearchFilter): Promise<EventRecord[]> {
     const prisma = getPrismaClient();
-    const conditions: Prisma.EventWhereInput[] = [{ deletedAt: null }, { startsAt: { gt: now } }];
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`deleted_at IS NULL`,
+      Prisma.sql`starts_at > ${now}`,
+    ];
 
     if (filter.name) {
-      conditions.push({ name: { contains: filter.name, mode: 'insensitive' } });
+      conditions.push(Prisma.sql`strpos(LOWER(name), LOWER(${filter.name})) > 0`);
     }
     if (filter.venue) {
-      conditions.push({ venue: { contains: filter.venue, mode: 'insensitive' } });
+      conditions.push(Prisma.sql`strpos(LOWER(venue), LOWER(${filter.venue})) > 0`);
     }
     if (filter.category) {
-      conditions.push({ category: filter.category });
+      conditions.push(Prisma.sql`category = ${filter.category}::"EventCategory"`);
     }
     if (filter.from) {
-      conditions.push({ startsAt: { gte: filter.from } });
+      conditions.push(Prisma.sql`starts_at >= ${filter.from}`);
     }
     if (filter.to) {
-      conditions.push({ startsAt: { lte: filter.to } });
+      conditions.push(Prisma.sql`starts_at <= ${filter.to}`);
     }
     if (filter.minPricePaise !== undefined) {
-      conditions.push({ ticketPricePaise: { gte: filter.minPricePaise } });
+      conditions.push(Prisma.sql`ticket_price_paise >= ${filter.minPricePaise}`);
     }
     if (filter.maxPricePaise !== undefined) {
-      conditions.push({ ticketPricePaise: { lte: filter.maxPricePaise } });
+      conditions.push(Prisma.sql`ticket_price_paise <= ${filter.maxPricePaise}`);
     }
 
-    return prisma.event.findMany({
-      where: { AND: conditions },
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-    });
+    return prisma.$queryRaw<EventRecord[]>`
+      SELECT
+        id::text AS id,
+        code,
+        name,
+        venue,
+        category::text AS category,
+        starts_at AS "startsAt",
+        ticket_price_paise AS "ticketPricePaise",
+        seats_available AS "seatsAvailable",
+        deleted_at AS "deletedAt",
+        created_at AS "createdAt",
+        updated_at AS "updatedAt"
+      FROM events
+      WHERE ${Prisma.join(conditions, ' AND ')}
+      ORDER BY starts_at ASC, id ASC
+    `;
   }
 
   async create(input: CreateEventRecordInput): Promise<EventRecord> {
