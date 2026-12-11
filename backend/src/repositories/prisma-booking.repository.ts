@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type Booking as PrismaBookingModel } from '@prisma/client';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors/app-error';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  ValidationError,
+} from '../errors/app-error';
 import { getPrismaClient } from '../lib/prisma';
 import { withDeadlockRetry } from '../lib/tx-retry';
 import { MAX_PG_INT } from '../validators/zod-utils';
@@ -161,6 +167,16 @@ export class PrismaBookingRepository implements BookingRepository {
 
       if (sqlState === '22003') {
         throw new ValidationError('Total booking price exceeds maximum supported amount');
+      }
+
+      if (sqlState === '23503') {
+        const userExists = await prisma.user.findUnique({
+          where: { id: input.userId },
+          select: { id: true },
+        });
+        if (!userExists) {
+          throw new UnauthorizedError('Authenticated user no longer exists');
+        }
       }
 
       if (
