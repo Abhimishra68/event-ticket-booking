@@ -27,12 +27,17 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<BookingDto | null>(null);
   const idempotencyRef = useRef<{ eventId: string; tickets: number; key: string } | null>(null);
+  const submittingRef = useRef(false);
 
   useEscapeKey(!isSubmitting, onClose);
 
+  const isSoldOut = event.seatsAvailable <= 0;
   const parsedTickets = /^\d+$/.test(ticketsText.trim()) ? Number(ticketsText.trim()) : NaN;
   const isQuantityValid =
-    Number.isInteger(parsedTickets) && parsedTickets >= 1 && parsedTickets <= event.seatsAvailable;
+    !isSoldOut &&
+    Number.isInteger(parsedTickets) &&
+    parsedTickets >= 1 &&
+    parsedTickets <= event.seatsAvailable;
   const liveTotalPaise = isQuantityValid ? parsedTickets * event.ticketPricePaise : 0;
 
   const canDecrement = Number.isInteger(parsedTickets) && parsedTickets > 1;
@@ -49,6 +54,9 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submittingRef.current || isSoldOut) {
+      return;
+    }
     setErrorMessage(null);
 
     if (!isQuantityValid) {
@@ -68,6 +76,7 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
       };
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       const booking = await apiClient.bookTickets(
@@ -89,6 +98,7 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
       setErrorMessage(message);
       toast.error(message);
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -222,11 +232,12 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
                     id="book-tickets-qty"
                     type="number"
                     min={1}
-                    max={event.seatsAvailable}
+                    max={Math.max(1, event.seatsAvailable)}
                     step={1}
+                    disabled={isSubmitting || isSoldOut}
                     value={ticketsText}
                     onChange={(e) => setTicketsText(e.target.value)}
-                    className="block min-w-0 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-center text-sm font-semibold text-slate-900"
+                    className="block min-w-0 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-center text-sm font-semibold text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
                   />
                   <button
                     type="button"
@@ -239,8 +250,14 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
                   </button>
                 </div>
                 <p className="mt-1 text-xs text-slate-600">
-                  Choose 1 to {event.seatsAvailable} available{' '}
-                  {event.seatsAvailable === 1 ? 'seat' : 'seats'}
+                  {isSoldOut ? (
+                    'No seats remaining for this event.'
+                  ) : (
+                    <>
+                      Choose 1 to {event.seatsAvailable} available{' '}
+                      {event.seatsAvailable === 1 ? 'seat' : 'seats'}
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -262,10 +279,10 @@ export function BookModal({ event, onClose, onBooked }: BookModalProps) {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+                  disabled={isSubmitting || isSoldOut}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {isSubmitting ? 'Confirming...' : 'Confirm Booking'}
+                  {isSubmitting ? 'Confirming...' : isSoldOut ? 'Sold Out' : 'Confirm Booking'}
                 </button>
               </div>
             </form>

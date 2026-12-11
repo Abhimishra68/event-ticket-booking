@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiClient } from '../api/client';
-import type { EventDto } from '../types/api';
+import type { BookingDto, EventDto } from '../types/api';
 import { BookModal } from './BookModal';
 import { EventCard } from './EventCard';
 
@@ -263,19 +263,10 @@ describe('EventCard & BookModal', () => {
   });
 
   it('prevents duplicate API requests when Confirm Booking is submitted twice synchronously before re-render', async () => {
-    let resolveBooking!: (value: {
-      id: string;
-      userId: string;
-      eventId: string;
-      tickets: number;
-      unitPricePaise: number;
-      totalPricePaise: number;
-      bookedAt: string;
-      status: 'CONFIRMED';
-    }) => void;
+    let resolveBooking!: (value: BookingDto) => void;
     vi.mocked(apiClient.bookTickets).mockImplementation(
       () =>
-        new Promise((resolve) => {
+        new Promise<BookingDto>((resolve) => {
           resolveBooking = resolve;
         }),
     );
@@ -301,6 +292,7 @@ describe('EventCard & BookModal', () => {
       unitPricePaise: BASE_EVENT.ticketPricePaise,
       totalPricePaise: BASE_EVENT.ticketPricePaise,
       bookedAt: '2026-06-02T12:00:00.000Z',
+      cancelledAt: null,
       status: 'CONFIRMED',
     });
     expect(await screen.findByText(/booking confirmed!/i)).toBeInTheDocument();

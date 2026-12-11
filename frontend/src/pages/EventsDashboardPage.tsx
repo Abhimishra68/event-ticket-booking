@@ -355,7 +355,7 @@ export function EventsDashboardPage() {
 
       {selectedEvent && (
         <BookModal
-          event={selectedEvent}
+          event={events.find((evt) => evt.id === selectedEvent.id) ?? selectedEvent}
           onClose={() => setSelectedEvent(null)}
           onBooked={handleBooked}
         />
