@@ -24,6 +24,27 @@ export interface AppDependencies {
   enableRateLimit?: boolean;
 }
 
+function resolveJwtSecret(explicitSecret?: string): string {
+  const configured = explicitSecret ?? process.env.JWT_SECRET;
+  if (configured && configured.trim().length > 0) {
+    return configured;
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET environment variable must be set in production');
+  }
+
+  return 'dev-only-fallback-secret';
+}
+
+function resolveBcryptSaltRounds(explicitRounds?: number): number {
+  if (explicitRounds !== undefined) {
+    return explicitRounds;
+  }
+  const parsed = Number(process.env.BCRYPT_SALT_ROUNDS ?? 12);
+  return Number.isInteger(parsed) && parsed >= 4 ? parsed : 12;
+}
+
 /**
  * Builds and configures the Express application instance without binding a port.
  */
@@ -31,9 +52,9 @@ export function createApp(deps: AppDependencies = {}): Express {
   const app = express();
 
   const corsOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
-  const jwtSecret = deps.jwtSecret ?? process.env.JWT_SECRET ?? 'dev-only-fallback-secret';
+  const jwtSecret = resolveJwtSecret(deps.jwtSecret);
   const jwtExpiresIn = deps.jwtExpiresIn ?? process.env.JWT_EXPIRES_IN ?? '1h';
-  const bcryptSaltRounds = deps.bcryptSaltRounds ?? Number(process.env.BCRYPT_SALT_ROUNDS ?? 12);
+  const bcryptSaltRounds = resolveBcryptSaltRounds(deps.bcryptSaltRounds);
 
   const userRepository = deps.userRepository ?? new PrismaUserRepository();
   const authService = new AuthService(userRepository, {

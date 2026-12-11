@@ -210,4 +210,27 @@ describe('Auth HTTP API', () => {
       expect(adminRes.body).toEqual({ ok: true });
     });
   });
+
+  describe('createApp configuration safety', () => {
+    it('throws on startup if NODE_ENV is production and JWT_SECRET is missing', () => {
+      const prevEnv = process.env.NODE_ENV;
+      const prevSecret = process.env.JWT_SECRET;
+
+      try {
+        process.env.NODE_ENV = 'production';
+        delete process.env.JWT_SECRET;
+
+        expect(() => createApp({ userRepository: new InMemoryUserRepository() })).toThrow(
+          'JWT_SECRET environment variable must be set in production',
+        );
+      } finally {
+        process.env.NODE_ENV = prevEnv;
+        if (prevSecret === undefined) {
+          delete process.env.JWT_SECRET;
+        } else {
+          process.env.JWT_SECRET = prevSecret;
+        }
+      }
+    });
+  });
 });

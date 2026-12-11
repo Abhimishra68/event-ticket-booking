@@ -1,14 +1,12 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { AuthService } from '../services/auth.service';
-import { loginBodySchema, registerBodySchema } from '../validators/auth.validator';
 
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   register = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const parsed = registerBodySchema.parse(req.body);
-      const user = await this.authService.register(parsed);
+      const user = await this.authService.register(req.body);
       res.status(201).json(user);
     } catch (error) {
       next(error);
@@ -17,8 +15,7 @@ export class AuthController {
 
   login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const parsed = loginBodySchema.parse(req.body);
-      const result = await this.authService.login(parsed);
+      const result = await this.authService.login(req.body);
       res.status(200).json(result);
     } catch (error) {
       next(error);
