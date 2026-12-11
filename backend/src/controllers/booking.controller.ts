@@ -5,6 +5,18 @@ import type { BookingService } from '../services/booking.service';
 export class BookingController {
   constructor(private readonly bookingService: BookingService) {}
 
+  listMine = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('Authentication required');
+      }
+      const bookings = await this.bookingService.listMyBookings(req.user.id);
+      res.status(200).json(bookings);
+    } catch (error) {
+      next(error);
+    }
+  };
+
   book = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!req.user) {

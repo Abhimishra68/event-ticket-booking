@@ -1,4 +1,8 @@
-import type { BookingRecord, BookingRepository } from '../repositories/booking.repository';
+import type {
+  BookingRecord,
+  BookingRepository,
+  BookingWithEventRecord,
+} from '../repositories/booking.repository';
 import { validateBookTicketsInput } from '../validators/booking.validator';
 import { validateEventIdParam } from '../validators/event.validator';
 
@@ -7,6 +11,10 @@ export class BookingService {
     protected readonly bookingRepository: BookingRepository,
     protected readonly now: () => Date = () => new Date(),
   ) {}
+
+  async listMyBookings(userId: string): Promise<BookingWithEventRecord[]> {
+    return this.bookingRepository.findByUserId(userId);
+  }
 
   async bookTickets(userId: string, eventId: string, body: unknown): Promise<BookingRecord> {
     const validEventId = validateEventIdParam(eventId);
