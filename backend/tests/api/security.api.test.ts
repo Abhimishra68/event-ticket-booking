@@ -1,12 +1,16 @@
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { InMemoryBookingRepository } from '../fakes/in-memory-booking.repository';
 import { InMemoryEventRepository } from '../fakes/in-memory-event.repository';
 import { InMemoryUserRepository } from '../fakes/in-memory-user.repository';
 
-function createSecurityTestApp(enableRateLimit: boolean) {
+function createSecurityTestApp(
+  enableRateLimit: boolean,
+  overrides: { eventRepository?: InMemoryEventRepository } = {},
+) {
   const userRepository = new InMemoryUserRepository();
-  const eventRepository = new InMemoryEventRepository();
+  const eventRepository = overrides.eventRepository ?? new InMemoryEventRepository();
   const bookingRepository = new InMemoryBookingRepository(eventRepository);
 
   return createApp({
@@ -84,5 +88,106 @@ describe('Security, Headers, CORS, and Rate Limiting API', () => {
 
     const healthRes = await request(app).get('/api/health');
     expect(healthRes.status).toBe(200);
+  });
+
+  it('returns consistent 404 JSON error envelope for unknown routes instead of HTML', async () => {
+    const app = createSecurityTestApp(false);
+    const res = await request(app).get('/api/does-not-exist');
+
+    expect(res.status).toBe(404);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(res.body).toEqual({
+      error: {
+        code: 'NOT_FOUND',
+        message: 'Route not found',
+      },
+    });
+  });
+
+  it('returns consistent 413 JSON error envelope when JSON payload exceeds limit', async () => {
+    const app = createSecurityTestApp(false);
+    const oversizedPayload = {
+      name: 'Oversized User',
+      email: 'large@example.com',
+      password: 'Password123',
+      padding: 'x'.repeat(150 * 1024),
+    };
+
+    const res = await request(app).post('/api/auth/register').send(oversizedPayload);
+
+    expect(res.status).toBe(413);
+    expect(res.body).toEqual({
+      error: {
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request payload exceeds size limit',
+      },
+    });
+    expect(JSON.stringify(res.body)).not.toContain('stack');
+  });
+
+  it('redacts internal details and stack traces on unhandled 500 errors even in production', async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const failingEventRepo = new InMemoryEventRepository();
+      jest
+        .spyOn(failingEventRepo, 'findUpcoming')
+        .mockRejectedValueOnce(new Error('postgresql://admin:supersecret@db.internal/prod failed'));
+
+      const app = createSecurityTestApp(false, { eventRepository: failingEventRepo });
+      const token = jwt.sign(
+        { sub: '11111111-1111-4111-8111-111111111111', email: 'user@example.com', role: 'USER' },
+        'security-test-jwt-secret',
+        { expiresIn: '1h' },
+      );
+
+      const res = await request(app).get('/api/events').set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'An unexpected error occurred',
+        },
+      });
+      const serialized = JSON.stringify(res.body);
+      expect(serialized).not.toContain('supersecret');
+      expect(serialized).not.toContain('stack');
+    } finally {
+      consoleErrorSpy.mockRestore();
+      process.env.NODE_ENV = originalNodeEnv;
+    }
+  });
+
+  it('requires JWT_SECRET in production and filters empty entries in CORS_ORIGIN', async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const originalSecret = process.env.JWT_SECRET;
+    const originalCors = process.env.CORS_ORIGIN;
+
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.JWT_SECRET;
+      expect(() => createApp()).toThrow(/JWT_SECRET/i);
+
+      process.env.JWT_SECRET = 'prod-test-secret-minimum-32-characters-long';
+      process.env.CORS_ORIGIN = 'https://app.example.com, , ';
+      const prodApp = createApp({ enableRateLimit: false });
+
+      const allowed = await request(prodApp)
+        .get('/api/health')
+        .set('Origin', 'https://app.example.com');
+      expect(allowed.headers['access-control-allow-origin']).toBe('https://app.example.com');
+
+      const disallowed = await request(prodApp)
+        .get('/api/health')
+        .set('Origin', 'https://attacker.example.com');
+      expect(disallowed.headers['access-control-allow-origin']).toBeUndefined();
+    } finally {
+      process.env.NODE_ENV = originalNodeEnv;
+      process.env.JWT_SECRET = originalSecret;
+      process.env.CORS_ORIGIN = originalCors;
+    }
   });
 });
