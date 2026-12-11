@@ -340,4 +340,45 @@ describe('Events Listing & Search Real PostgreSQL Integration API', () => {
     });
     expect(countRemaining).toBe(6);
   });
+
+  it('treats SQL LIKE wildcards (% and _) in name and venue search as literal characters', async () => {
+    const seeded = await seedRelativeEvents();
+    const literalEvent = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}LITERAL-1`,
+        name: 'SRCHTEST 100% Unplugged _Night_',
+        venue: 'Hall_B 50% Lounge',
+        category: 'CONCERT',
+        startsAt: seeded.day5Date,
+        ticketPricePaise: 90000,
+        seatsAvailable: 25,
+      },
+    });
+    const userToken = signToken('USER');
+
+    // Wildcard-only queries must not match seeded events lacking literal % or _
+    const wildcardOnlyRes = await request(app)
+      .get('/api/events/search')
+      .query({ name: '%%%___' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(wildcardOnlyRes.status).toBe(200);
+    expect(wildcardOnlyRes.body).toEqual([]);
+
+    const underscoreVenueRes = await request(app)
+      .get('/api/events/search')
+      .query({ venue: '___' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(underscoreVenueRes.status).toBe(200);
+    expect(underscoreVenueRes.body).toEqual([]);
+
+    // Searches containing literal % or _ should match only the event with those literal characters
+    const literalRes = await request(app)
+      .get('/api/events/search')
+      .query({ name: '100%', venue: 'Hall_B' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(literalRes.status).toBe(200);
+    expect((literalRes.body as Array<{ code: string }>).map((e) => e.code)).toEqual([
+      literalEvent.code,
+    ]);
+  });
 });
