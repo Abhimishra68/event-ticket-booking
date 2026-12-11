@@ -430,6 +430,34 @@ describe('Bookings Real PostgreSQL Integration API', () => {
     expect(dbBookings).toHaveLength(1);
   });
 
+  it('returns 401 UNAUTHORIZED (not 500) and leaves seatsAvailable unchanged when authenticated user no longer exists', async () => {
+    const missingUserId = '99999999-9999-4999-8999-999999999999';
+    const staleToken = signToken(missingUserId, `ghost${TEST_EMAIL_DOMAIN}`, 'USER');
+
+    const event = await prisma.event.create({
+      data: {
+        code: `${TEST_CODE_PREFIX}GHOST-USER`,
+        name: 'Stale Session Show',
+        venue: 'City Theater',
+        category: 'THEATRE',
+        startsAt: new Date(Date.now() + 24 * HOUR_MS),
+        ticketPricePaise: 45000,
+        seatsAvailable: 12,
+      },
+    });
+
+    const res = await request(app)
+      .post(`/api/events/${event.id}/book`)
+      .set('Authorization', `Bearer ${staleToken}`)
+      .send({ tickets: 2 });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHORIZED');
+
+    const dbEvent = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+    expect(dbEvent.seatsAvailable).toBe(12);
+  });
+
   describe('GET /api/bookings/me', () => {
     it('returns 401 when unauthenticated', async () => {
       const res = await request(app).get('/api/bookings/me');
