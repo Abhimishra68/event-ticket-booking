@@ -11,3 +11,13 @@ export function getPrismaClient(): PrismaClient {
   }
   return prismaInstance;
 }
+
+/**
+ * Disconnects the shared PrismaClient instance (useful for clean test teardown).
+ */
+export async function disconnectPrisma(): Promise<void> {
+  if (prismaInstance) {
+    await prismaInstance.$disconnect();
+    prismaInstance = undefined;
+  }
+}
