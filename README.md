@@ -206,7 +206,7 @@ For detailed file-by-file breakdowns, code coverage tables, and the full 100-sce
 
 | Layer | Suite | Scope | Verified Result |
 |---|---|---|---|
-| **Backend** | `npm --prefix backend run test:coverage` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/405/413/500, Swagger `/api/docs`, Neon PostgreSQL integration, ACID trigger rollbacks, `CHECK`/`FK` integrity, & 200-request parallel concurrency bursts | **16 suites, 196 tests passed** (**92.89% statements**, **98.82% services**) |
+| **Backend** | `npm --prefix backend run test:coverage` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/405/413/500, Swagger `/api/docs`, Neon PostgreSQL integration, ACID trigger rollbacks, `CHECK`/`FK` integrity, & 200-request parallel concurrency bursts | **16 suites, 191 tests passed** (**92.89% statements**, **98.82% services**) |
 | **Frontend** | `npm --prefix frontend test` | Vitest + React Testing Library covering Auth/RBAC/Logout (`TC96`), Upcoming Events & URL Search, BookModal quantity limits/`Idempotency-Key`/stale `409` refresh (`TC94`), XSS JSX escaping (`TC82`), network failures (`TC87`), My Bookings cancel dialog, Admin CRUD, Toast notifications, & keyboard/error states | **7 test files, 33 tests passed** |
 | **E2E (Real Chrome)** | `npm run test:e2e` ([`e2e/README.md`](./e2e/README.md)) | Playwright full booking lifecycle (`TC100`), Admin CRUD & ADR-002 soft-delete history, live DOM XSS check (`TC82`), & desktop/tablet/mobile responsive checks (`TC90`) | **2 / 2 E2E flows passed** |
 

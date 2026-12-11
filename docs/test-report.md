@@ -14,14 +14,14 @@ For the complete `TC01`–`TC100` scenario mapping across modular test suites, s
 | **Linting (Frontend)** | `npm --prefix frontend run lint` (`eslint .`) | `frontend/` | **0 errors**, 1 pre-existing warning (`AuthContext.tsx:109` Fast Refresh hook export) | — |
 | **Formatting** | `format:check` (`prettier --check`) | `backend/` & `frontend/` | **Passed** (`100%` formatted) | — |
 | **Typechecking** | `npm run typecheck` (`tsc --noEmit`) | `backend/` & `frontend/` | **Passed** | — |
-| **Backend Unit, Security, ACID & Concurrency** | `npm --prefix backend run test:coverage` (`jest --runInBand --coverage`) against Neon PostgreSQL | **16 suites** | **196 / 196 tests passed** | `207.911 s` |
+| **Backend Unit, Security, ACID & Concurrency** | `npm --prefix backend run test:coverage` (`jest --runInBand --coverage`) against Neon PostgreSQL | **16 suites** | **191 / 191 tests passed** | `179.545 s` |
 | **Frontend Component & Page Suites** | `npm --prefix frontend test` (`vitest run`) | **7 test files** | **33 / 33 tests passed** | `27.97 s` |
 | **Playwright End-to-End (Real Chrome)** | `npm run test:e2e` (`playwright test`) against live API + PostgreSQL + Vite SPA | **2 spec files** | **2 / 2 E2E flows passed** | `1.1 m` |
 | **Production Build** | `npm run build` (`tsc -p tsconfig.build.json` + `tsc --noEmit && vite build`) | `backend/` & `frontend/` | **Passed** (`index-DLpcN_WU.js` `244.09 kB`) | `13.08 s` |
 
 ---
 
-## 2. Backend Jest Suites Breakdown (`16 Suites, 196 Tests Passed`)
+## 2. Backend Jest Suites Breakdown (`16 Suites, 191 Tests Passed`)
 
 ### Unit & Fast HTTP Suites (8 Suites)
 - `backend/tests/unit/auth.service.test.ts` — Registration validation (`TC04`–`TC06`), bcrypt hashing, forced `USER` role (`TC03`), constant-time login comparison (`TC08`).
