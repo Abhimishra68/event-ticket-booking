@@ -341,4 +341,138 @@ describe('Admin Events Real PostgreSQL Integration API', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(secondDelRes.status).toBe(404);
   });
+
+  describe('POST /api/events/:id/add-seats', () => {
+    it('returns 401 when unauthenticated and 403 for non-admin USER', async () => {
+      const userToken = signToken(
+        '11111111-1111-4111-8111-111111111111',
+        `user${TEST_EMAIL_DOMAIN}`,
+        'USER',
+      );
+      const targetId = '99999999-9999-4999-8999-999999999999';
+
+      const unauthRes = await request(app)
+        .post(`/api/events/${targetId}/add-seats`)
+        .send({ seats: 10 });
+      expect(unauthRes.status).toBe(401);
+
+      const userRes = await request(app)
+        .post(`/api/events/${targetId}/add-seats`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ seats: 10 });
+      expect(userRes.status).toBe(403);
+    });
+
+    it.each([
+      { caseName: '0 seats', body: { seats: 0 } },
+      { caseName: 'negative seats (-1)', body: { seats: -1 } },
+      { caseName: 'decimal seats (1.5)', body: { seats: 1.5 } },
+      { caseName: 'string seats ("3")', body: { seats: '3' } },
+      { caseName: 'missing seats field', body: {} },
+    ])(
+      'returns 400 for $caseName leaving PostgreSQL seatsAvailable unchanged',
+      async ({ body }) => {
+        const adminToken = signToken(
+          '22222222-2222-4222-8222-222222222222',
+          `admin${TEST_EMAIL_DOMAIN}`,
+          'ADMIN',
+        );
+        const event = await prisma.event.create({
+          data: {
+            code: `${TEST_CODE_PREFIX}SEATS-VAL`,
+            name: 'Seats Guard Concert',
+            venue: 'Hall',
+            category: 'CONCERT',
+            startsAt: new Date(FUTURE_DATE_ISO),
+            ticketPricePaise: 50000,
+            seatsAvailable: 12,
+          },
+        });
+
+        const res = await request(app)
+          .post(`/api/events/${event.id}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(body);
+        expect(res.status).toBe(400);
+
+        const refreshed = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+        expect(refreshed.seatsAvailable).toBe(12);
+      },
+    );
+
+    it('returns 400 for invalid UUID and 404 for non-existent or soft-deleted events', async () => {
+      const adminToken = signToken(
+        '22222222-2222-4222-8222-222222222222',
+        `admin${TEST_EMAIL_DOMAIN}`,
+        'ADMIN',
+      );
+
+      const badUuidRes = await request(app)
+        .post('/api/events/not-a-uuid/add-seats')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 5 });
+      expect(badUuidRes.status).toBe(400);
+
+      const missingRes = await request(app)
+        .post('/api/events/99999999-9999-4999-8999-999999999999/add-seats')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 5 });
+      expect(missingRes.status).toBe(404);
+
+      const softDeleted = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}SEATS-DEL`,
+          name: 'Deleted Seats Show',
+          venue: 'Arena',
+          category: 'THEATRE',
+          startsAt: new Date(FUTURE_DATE_ISO),
+          ticketPricePaise: 40000,
+          seatsAvailable: 10,
+          deletedAt: new Date(),
+        },
+      });
+
+      const deletedRes = await request(app)
+        .post(`/api/events/${softDeleted.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 5 });
+      expect(deletedRes.status).toBe(404);
+    });
+
+    it('returns 200 for ADMIN and increments seatsAvailable in PostgreSQL', async () => {
+      const adminToken = signToken(
+        '22222222-2222-4222-8222-222222222222',
+        `admin${TEST_EMAIL_DOMAIN}`,
+        'ADMIN',
+      );
+      const event = await prisma.event.create({
+        data: {
+          code: `${TEST_CODE_PREFIX}SEATS-OK`,
+          name: 'Expandable Arena Show',
+          venue: 'Arena',
+          category: 'SPORTS',
+          startsAt: new Date(FUTURE_DATE_ISO),
+          ticketPricePaise: 70000,
+          seatsAvailable: 0,
+        },
+      });
+
+      const firstRes = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 25 });
+      expect(firstRes.status).toBe(200);
+      expect(firstRes.body.seatsAvailable).toBe(25);
+
+      const secondRes = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 10 });
+      expect(secondRes.status).toBe(200);
+      expect(secondRes.body.seatsAvailable).toBe(35);
+
+      const dbEvent = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
+      expect(dbEvent.seatsAvailable).toBe(35);
+    });
+  });
 });

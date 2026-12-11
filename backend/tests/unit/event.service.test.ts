@@ -5,6 +5,7 @@ import {
   ValidationError,
 } from '../../src/errors/app-error';
 import { EventService } from '../../src/services/event.service';
+import { MAX_PG_INT } from '../../src/validators/zod-utils';
 import { InMemoryEventRepository } from '../fakes/in-memory-event.repository';
 
 function createEventService(fixedNow?: Date) {
@@ -668,6 +669,104 @@ describe('EventService', () => {
 
       await expect(promise).rejects.toThrow(ValidationError);
       await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+    });
+  });
+
+  describe('addSeats', () => {
+    it.each([
+      { caseName: '0 seats', body: { seats: 0 } },
+      { caseName: 'negative seats (-5)', body: { seats: -5 } },
+      { caseName: 'decimal seats (2.5)', body: { seats: 2.5 } },
+      { caseName: 'string seats ("5")', body: { seats: '5' } },
+      { caseName: 'null seats', body: { seats: null } },
+      { caseName: 'missing seats field', body: {} },
+    ])(
+      'rejects $caseName with ValidationError (400) and leaves seatsAvailable unchanged',
+      async ({ body }) => {
+        const { eventService, eventRepository } = createEventService();
+        const created = await eventService.createEvent({
+          code: 'ADD-SEATS-VAL',
+          name: 'Seats Validation Show',
+          venue: 'Main Hall',
+          category: 'CONCERT',
+          startsAt: FUTURE_DATE_ISO,
+          ticketPricePaise: 50000,
+          seatsAvailable: 20,
+        });
+
+        const promise = eventService.addSeats(created.id, body);
+        await expect(promise).rejects.toThrow(ValidationError);
+        await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+
+        const after = await eventRepository.findById(created.id);
+        expect(after?.seatsAvailable).toBe(20);
+      },
+    );
+
+    it('rejects invalid event UUID with ValidationError (400)', async () => {
+      const { eventService } = createEventService();
+      const promise = eventService.addSeats('not-a-uuid', { seats: 10 });
+      await expect(promise).rejects.toThrow(ValidationError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it('rejects missing or soft-deleted event with NotFoundError (404)', async () => {
+      const { eventService } = createEventService();
+      await expect(
+        eventService.addSeats('99999999-9999-4999-8999-999999999999', { seats: 5 }),
+      ).rejects.toThrow(NotFoundError);
+
+      const created = await eventService.createEvent({
+        code: 'ADD-SEATS-DEL',
+        name: 'Deleted Show',
+        venue: 'Hall',
+        category: 'THEATRE',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 40000,
+        seatsAvailable: 10,
+      });
+      await eventService.deleteEvent(created.id);
+
+      await expect(eventService.addSeats(created.id, { seats: 5 })).rejects.toThrow(NotFoundError);
+    });
+
+    it('rejects integer overflow when seatsAvailable + seats exceeds MAX_PG_INT', async () => {
+      const { eventService, eventRepository } = createEventService();
+      const created = await eventService.createEvent({
+        code: 'ADD-SEATS-MAX',
+        name: 'Capacity Overflow Check',
+        venue: 'Mega Dome',
+        category: 'SPORTS',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 80000,
+        seatsAvailable: MAX_PG_INT - 5,
+      });
+
+      const promise = eventService.addSeats(created.id, { seats: 10 });
+      await expect(promise).rejects.toThrow(ValidationError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+
+      const after = await eventRepository.findById(created.id);
+      expect(after?.seatsAvailable).toBe(MAX_PG_INT - 5);
+    });
+
+    it('increases seatsAvailable by n and returns the updated event', async () => {
+      const { eventService } = createEventService();
+      const created = await eventService.createEvent({
+        code: 'ADD-SEATS-OK',
+        name: 'Expanding Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: FUTURE_DATE_ISO,
+        ticketPricePaise: 60000,
+        seatsAvailable: 0,
+      });
+
+      const firstAdd = await eventService.addSeats(created.id, { seats: 25 });
+      expect(firstAdd.seatsAvailable).toBe(25);
+
+      const secondAdd = await eventService.addSeats(created.id, { seats: 10 });
+      expect(secondAdd.seatsAvailable).toBe(35);
     });
   });
 });
