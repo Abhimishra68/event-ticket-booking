@@ -152,4 +152,18 @@ describe('EventCard & BookModal', () => {
     await user.click(screen.getByRole('button', { name: /done/i }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('closes BookModal when Escape is pressed', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <BookModal event={BASE_EVENT} onClose={onClose} onBooked={vi.fn()} />
+      </MemoryRouter>,
+    );
+
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

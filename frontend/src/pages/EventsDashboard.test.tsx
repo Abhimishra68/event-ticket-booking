@@ -128,6 +128,11 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     );
     renderDashboard();
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load events');
+    expect(screen.queryByText(/no upcoming events match/i)).not.toBeInTheDocument();
+
+    vi.mocked(apiClient.listEvents).mockResolvedValueOnce([UPCOMING_EVENTS[0]!]);
+    await userEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(await screen.findByText('Midnight Rock Live')).toBeInTheDocument();
   });
 
   it('persists search filters in the URL, validates inverted ranges, and resets URL cleanly', async () => {

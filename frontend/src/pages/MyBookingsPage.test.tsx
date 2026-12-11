@@ -231,5 +231,9 @@ describe('MyBookingsPage', () => {
 
     expect(await screen.findByText(/42 seats left/i)).toBeInTheDocument();
     expect(apiClient.listEvents).toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: /skip to main content/i })).toHaveAttribute(
+      'href',
+      '#main-content',
+    );
   });
 });
