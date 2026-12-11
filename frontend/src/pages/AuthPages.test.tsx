@@ -103,7 +103,7 @@ describe('Auth Pages & Protected Routing', () => {
       });
     });
 
-    expect(await screen.findByText(/upcoming events/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
     expect(localStorage.getItem('stagepass_token')).toBeTruthy();
   });
 
@@ -168,6 +168,6 @@ describe('Auth Pages & Protected Routing', () => {
       });
     });
 
-    expect(await screen.findByText(/upcoming events/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /upcoming events/i })).toBeInTheDocument();
   });
 });
