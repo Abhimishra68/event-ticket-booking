@@ -334,7 +334,8 @@ describe('EventService', () => {
 
   describe('deleteEvent', () => {
     it('soft-deletes an active event and cancels all confirmed bookings while preserving history', async () => {
-      const { eventService, eventRepository } = createEventService();
+      const fixedNow = new Date('2026-06-01T12:00:00.000Z');
+      const { eventService, eventRepository } = createEventService(fixedNow);
       const created = await eventService.createEvent({
         code: 'EVT-DEL-1',
         name: 'Delete Me',
@@ -351,15 +352,19 @@ describe('EventService', () => {
       const result = await eventService.deleteEvent(created.id);
 
       expect(result.eventId).toBe(created.id);
-      expect(result.deletedAt).toBeInstanceOf(Date);
+      expect(result.deletedAt).toEqual(fixedNow);
       expect(result.cancelledBookingsCount).toBe(2);
 
       const storedEvent = await eventRepository.findById(created.id);
-      expect(storedEvent?.deletedAt).toEqual(result.deletedAt);
+      expect(storedEvent?.deletedAt).toEqual(fixedNow);
 
       const bookings = eventRepository.getBookingsForEvent(created.id);
       expect(bookings).toHaveLength(2);
-      expect(bookings.every((b) => b.status === 'CANCELLED' && b.cancelledAt !== null)).toBe(true);
+      expect(
+        bookings.every(
+          (b) => b.status === 'CANCELLED' && b.cancelledAt?.getTime() === fixedNow.getTime(),
+        ),
+      ).toBe(true);
     });
 
     it('throws NotFoundError (404) when deleting a non-existent or already soft-deleted event', async () => {
