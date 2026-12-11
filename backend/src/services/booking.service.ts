@@ -1,4 +1,6 @@
 import type { BookingRecord, BookingRepository } from '../repositories/booking.repository';
+import { validateBookTicketsInput } from '../validators/booking.validator';
+import { validateEventIdParam } from '../validators/event.validator';
 
 export class BookingService {
   constructor(
@@ -6,10 +8,10 @@ export class BookingService {
     protected readonly now: () => Date = () => new Date(),
   ) {}
 
-  async bookTickets(_userId: string, _eventId: string, _body: unknown): Promise<BookingRecord> {
-    void _userId;
-    void _eventId;
-    void _body;
+  async bookTickets(userId: string, eventId: string, body: unknown): Promise<BookingRecord> {
+    void userId;
+    validateEventIdParam(eventId);
+    validateBookTicketsInput(body);
     throw new Error('Not implemented');
   }
 }
