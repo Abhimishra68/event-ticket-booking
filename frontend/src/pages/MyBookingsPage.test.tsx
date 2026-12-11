@@ -2,7 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiClient } from '../api/client';
+import { AppRoutes } from '../App';
+import { ApiError, apiClient, TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client';
+import { AuthProvider } from '../context/AuthContext';
 import type { BookingWithEventDto } from '../types/api';
 import { MyBookingsPage } from './MyBookingsPage';
 
@@ -12,6 +14,7 @@ vi.mock('../api/client', async () => {
     ...actual,
     apiClient: {
       ...actual.apiClient,
+      listEvents: vi.fn(),
       listMyBookings: vi.fn(),
       cancelBooking: vi.fn(),
     },
@@ -92,6 +95,7 @@ function renderBookingsPage() {
 describe('MyBookingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
   });
 
   it('shows Cancel button ONLY on CONFIRMED bookings for non-deleted upcoming events', async () => {
@@ -109,21 +113,36 @@ describe('MyBookingsPage', () => {
     expect(cancelButtons).toHaveLength(1);
   });
 
-  it('cancels booking, updates status to CANCELLED, removes Cancel button, and surfaces errors', async () => {
+  it('requires a confirmation dialog before cancelling, handles dismiss, surfaces errors, and updates UI on confirm', async () => {
     const user = userEvent.setup();
     vi.mocked(apiClient.listMyBookings).mockResolvedValueOnce(BOOKINGS_FIXTURES);
-
-    vi.mocked(apiClient.cancelBooking).mockRejectedValueOnce(
-      new ApiError(409, 'CONFLICT', 'Booking is already cancelled'),
-    );
 
     renderBookingsPage();
     const cancelBtn = await screen.findByRole('button', { name: /cancel booking/i });
 
+    // Opening confirmation dialog must NOT call cancelBooking immediately
     await user.click(cancelBtn);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(apiClient.cancelBooking).not.toHaveBeenCalled();
+
+    // Dismissing dialog keeps booking CONFIRMED
+    await user.click(screen.getByRole('button', { name: /keep booking/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(apiClient.cancelBooking).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('button', { name: /cancel booking/i })).toHaveLength(1);
+
+    // Server error during confirm keeps Cancel button visible and displays error
+    vi.mocked(apiClient.cancelBooking).mockRejectedValueOnce(
+      new ApiError(409, 'CONFLICT', 'Booking is already cancelled'),
+    );
+    await user.click(cancelBtn);
+    await user.click(screen.getByRole('button', { name: /confirm cancellation/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Booking is already cancelled');
     expect(screen.getAllByRole('button', { name: /cancel booking/i })).toHaveLength(1);
 
+    // Confirming cancellation calls API, closes dialog, updates status, and removes Cancel button
     vi.mocked(apiClient.cancelBooking).mockResolvedValueOnce({
       ...BOOKINGS_FIXTURES[0]!,
       status: 'CANCELLED',
@@ -131,13 +150,86 @@ describe('MyBookingsPage', () => {
     });
 
     await user.click(cancelBtn);
+    await user.click(screen.getByRole('button', { name: /confirm cancellation/i }));
 
     await waitFor(() => {
       expect(apiClient.cancelBooking).toHaveBeenCalledWith('bkg-future-confirmed');
     });
 
     await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /cancel booking/i })).not.toBeInTheDocument();
     });
+    expect(screen.getByRole('status')).toHaveTextContent(/booking cancelled/i);
+  });
+
+  it('refreshes seat counts on the events dashboard after cancelling a booking', async () => {
+    const user = userEvent.setup();
+    const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const payload = btoa(
+      JSON.stringify({
+        sub: 'user-1',
+        email: 'user@eventbooking.dev',
+        role: 'USER',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
+    );
+    localStorage.setItem(TOKEN_STORAGE_KEY, `${header}.${payload}.sig`);
+    localStorage.setItem(
+      USER_STORAGE_KEY,
+      JSON.stringify({
+        id: 'user-1',
+        name: 'Demo User',
+        email: 'user@eventbooking.dev',
+        role: 'USER',
+        createdAt: '2026-06-01T10:00:00.000Z',
+      }),
+    );
+
+    vi.mocked(apiClient.listMyBookings)
+      .mockResolvedValueOnce([BOOKINGS_FIXTURES[0]!])
+      .mockResolvedValueOnce([
+        {
+          ...BOOKINGS_FIXTURES[0]!,
+          status: 'CANCELLED',
+          cancelledAt: '2026-06-06T12:00:00.000Z',
+        },
+      ]);
+    vi.mocked(apiClient.cancelBooking).mockResolvedValueOnce({
+      ...BOOKINGS_FIXTURES[0]!,
+      status: 'CANCELLED',
+      cancelledAt: '2026-06-06T12:00:00.000Z',
+    });
+    vi.mocked(apiClient.listEvents).mockResolvedValueOnce([
+      {
+        ...BOOKINGS_FIXTURES[0]!.event,
+        ticketPricePaise: 150000,
+        seatsAvailable: 42,
+        createdAt: '2026-06-01T10:00:00.000Z',
+        updatedAt: '2026-06-06T12:00:00.000Z',
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/bookings']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const cancelBtn = await screen.findByRole('button', { name: /cancel booking/i });
+    await user.click(cancelBtn);
+    await user.click(screen.getByRole('button', { name: /confirm cancellation/i }));
+
+    await waitFor(() => {
+      expect(apiClient.cancelBooking).toHaveBeenCalledWith('bkg-future-confirmed');
+      expect(apiClient.listMyBookings).toHaveBeenCalledTimes(2);
+    });
+
+    await user.click(screen.getByRole('link', { name: /browse events/i }));
+
+    expect(await screen.findByText(/42 seats left/i)).toBeInTheDocument();
+    expect(apiClient.listEvents).toHaveBeenCalled();
   });
 });

@@ -210,9 +210,11 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
     expect(screen.getByLabelText(/min price/i)).toHaveValue('1000');
   });
 
-  it('books tickets through BookModal and updates remaining seats on the dashboard', async () => {
+  it('books tickets through BookModal and refreshes seat counts from the server everywhere', async () => {
     const user = userEvent.setup();
-    vi.mocked(apiClient.listEvents).mockResolvedValueOnce(UPCOMING_EVENTS);
+    vi.mocked(apiClient.listEvents)
+      .mockResolvedValueOnce(UPCOMING_EVENTS)
+      .mockResolvedValueOnce([{ ...UPCOMING_EVENTS[0]!, seatsAvailable: 39 }, UPCOMING_EVENTS[1]!]);
     vi.mocked(apiClient.bookTickets).mockResolvedValueOnce({
       id: 'bkg-1',
       userId: 'user-1',
@@ -238,6 +240,7 @@ describe('EventsDashboardPage & EventSearchFilters', () => {
 
     await waitFor(() => {
       expect(apiClient.bookTickets).toHaveBeenCalledWith('evt-1', 3);
+      expect(apiClient.listEvents).toHaveBeenCalledTimes(2);
     });
 
     expect(await screen.findByText(/39 seats left/i)).toBeInTheDocument();

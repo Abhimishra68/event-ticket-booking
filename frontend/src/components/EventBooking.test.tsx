@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, apiClient } from '../api/client';
 import type { EventDto } from '../types/api';
@@ -66,23 +67,55 @@ describe('EventCard & BookModal', () => {
     expect(screen.queryByText(/already started/i)).not.toBeInTheDocument();
   });
 
-  it('validates ticket range 1..seatsAvailable, shows live total, and surfaces API errors', async () => {
+  it('enforces quantity bounds 1..seatsAvailable via steppers and input validation', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <BookModal
+          event={{ ...BASE_EVENT, seatsAvailable: 3 }}
+          onClose={vi.fn()}
+          onBooked={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    const qtyInput = screen.getByLabelText(/number of tickets/i);
+    const decBtn = screen.getByRole('button', { name: /decrease tickets/i });
+    const incBtn = screen.getByRole('button', { name: /increase tickets/i });
+
+    expect(qtyInput).toHaveValue(1);
+    expect(decBtn).toBeDisabled();
+    expect(incBtn).toBeEnabled();
+
+    await user.click(incBtn);
+    await user.click(incBtn);
+    expect(qtyInput).toHaveValue(3);
+    expect(incBtn).toBeDisabled();
+    expect(screen.getByText(/3,000/)).toBeInTheDocument();
+
+    for (const invalidQty of ['0', '-1', '1.5', '4']) {
+      await user.clear(qtyInput);
+      await user.type(qtyInput, invalidQty);
+      await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /enter a whole number between 1 and 3/i,
+      );
+    }
+    expect(apiClient.bookTickets).not.toHaveBeenCalled();
+  });
+
+  it('shows live total, surfaces server errors cleanly, and renders an in-modal confirmation success state', async () => {
     const user = userEvent.setup();
     const onBooked = vi.fn();
     const onClose = vi.fn();
 
-    render(<BookModal event={BASE_EVENT} onClose={onClose} onBooked={onBooked} />);
+    render(
+      <MemoryRouter>
+        <BookModal event={BASE_EVENT} onClose={onClose} onBooked={onBooked} />
+      </MemoryRouter>,
+    );
 
     const qtyInput = screen.getByLabelText(/number of tickets/i);
-    await user.clear(qtyInput);
-    await user.type(qtyInput, '6');
-    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /enter a whole number between 1 and 5/i,
-    );
-    expect(apiClient.bookTickets).not.toHaveBeenCalled();
-
     await user.clear(qtyInput);
     await user.type(qtyInput, '2');
     expect(screen.getByText(/2,000/)).toBeInTheDocument();
@@ -113,5 +146,10 @@ describe('EventCard & BookModal', () => {
     await waitFor(() => {
       expect(onBooked).toHaveBeenCalledWith(BASE_EVENT.id, 2);
     });
+    expect(await screen.findByRole('status')).toHaveTextContent(/booking confirmed/i);
+    expect(screen.getByRole('link', { name: /view my bookings/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /done/i }));
+    expect(onClose).toHaveBeenCalled();
   });
 });
