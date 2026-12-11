@@ -174,5 +174,39 @@ describe('BookingService', () => {
         }),
       ).rejects.toThrow(NotFoundError);
     });
+
+    it('keeps original unitPrice and totalPrice on historical bookings when event price is updated later', async () => {
+      const { bookingService, bookingRepository, eventService } = createBookingTestContext();
+      const event = await eventService.createEvent({
+        code: 'BKG-PRICE-SNAP',
+        name: 'Dynamic Price Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: '2026-06-15T18:00:00.000Z',
+        ticketPricePaise: 40000,
+        seatsAvailable: 50,
+      });
+
+      const firstBooking = await bookingService.bookTickets(USER_ID, event.id, { tickets: 2 });
+      expect(firstBooking.unitPricePaise).toBe(40000);
+      expect(firstBooking.totalPricePaise).toBe(80000);
+
+      await eventService.updateEvent(event.id, {
+        code: 'BKG-PRICE-SNAP',
+        name: 'Dynamic Price Concert',
+        venue: 'Arena',
+        category: 'CONCERT',
+        startsAt: '2026-06-15T18:00:00.000Z',
+        ticketPricePaise: 90000,
+      });
+
+      const historical = await bookingRepository.findById(firstBooking.id);
+      expect(historical?.unitPricePaise).toBe(40000);
+      expect(historical?.totalPricePaise).toBe(80000);
+
+      const secondBooking = await bookingService.bookTickets(USER_ID, event.id, { tickets: 1 });
+      expect(secondBooking.unitPricePaise).toBe(90000);
+      expect(secondBooking.totalPricePaise).toBe(90000);
+    });
   });
 });
