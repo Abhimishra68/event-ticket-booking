@@ -8,6 +8,7 @@ import type { UserRole } from '../repositories/user.repository';
 import {
   validateCreateEventInput,
   validateEventIdParam,
+  validateEventSearchQuery,
   validateListEventsQuery,
   validateUpdateEventInput,
 } from '../validators/event.validator';
@@ -49,9 +50,9 @@ export class EventService {
     return this.eventRepository.findUpcoming(this.now(), { includePast });
   }
 
-  async searchEvents(_query: Record<string, unknown>): Promise<EventRecord[]> {
-    void _query;
-    throw new Error('Not implemented');
+  async searchEvents(query: Record<string, unknown>): Promise<EventRecord[]> {
+    const filter = validateEventSearchQuery(query);
+    return this.eventRepository.searchUpcoming(this.now(), filter);
   }
 
   async createEvent(input: CreateEventInput): Promise<EventRecord> {
