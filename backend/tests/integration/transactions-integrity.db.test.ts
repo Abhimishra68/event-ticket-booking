@@ -366,21 +366,21 @@ describe('Database Constraints & Transaction Integrity (Neon PostgreSQL)', () =>
         },
       });
 
-      const originalTx = activePrisma.$transaction.bind(activePrisma);
+      const originalQueryRaw = activePrisma.$queryRaw.bind(activePrisma);
       let injectedDeadlock = true;
-      const txSpy = jest
-        .spyOn(activePrisma, '$transaction')
+      const querySpy = jest
+        .spyOn(activePrisma, '$queryRaw')
         .mockImplementation(((...args: unknown[]) => {
           if (injectedDeadlock) {
             injectedDeadlock = false;
             return Promise.reject(
-              Object.assign(new Error('Transaction failed due to a write conflict or a deadlock'), {
-                code: 'P2034',
+              Object.assign(new Error('deadlock detected during booking CTE'), {
+                code: '40P01',
               }),
             );
           }
-          return (originalTx as (...a: unknown[]) => unknown)(...args);
-        }) as typeof activePrisma.$transaction);
+          return (originalQueryRaw as (...a: unknown[]) => unknown)(...args);
+        }) as typeof activePrisma.$queryRaw);
 
       try {
         const booking = await repo.bookTicketsAtomically({
@@ -391,14 +391,14 @@ describe('Database Constraints & Transaction Integrity (Neon PostgreSQL)', () =>
         });
 
         expect(booking.tickets).toBe(2);
-        expect(txSpy).toHaveBeenCalledTimes(2);
+        expect(querySpy).toHaveBeenCalledTimes(2);
 
         const bookings = await activePrisma.booking.findMany({ where: { eventId: event.id } });
         expect(bookings).toHaveLength(1);
         const reloadedEvent = await activePrisma.event.findUniqueOrThrow({ where: { id: event.id } });
         expect(reloadedEvent.seatsAvailable).toBe(8);
       } finally {
-        txSpy.mockRestore();
+        querySpy.mockRestore();
       }
     });
   });

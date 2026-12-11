@@ -12,22 +12,34 @@ Additionally, under a burst of 20 simultaneous booking requests against remote N
 
 ## Decision
 
-`PrismaBookingRepository.bookTicketsAtomically` executes a single PostgreSQL transaction (`{ maxWait: 15000, timeout: 15000 }`) containing an **atomic conditional `UPDATE ... RETURNING`**:
+`PrismaBookingRepository.bookTicketsAtomically` executes a **single-statement atomic PostgreSQL data-modifying CTE** wrapped in bounded deadlock retry (`withDeadlockRetry`):
 
 ```sql
-UPDATE events
-SET seats_available = seats_available - $tickets,
-    updated_at = $now
-WHERE id = $eventId::uuid
-  AND deleted_at IS NULL
-  AND starts_at > $now
-  AND seats_available >= $tickets
-RETURNING ticket_price_paise
+WITH updated AS (
+  UPDATE events
+  SET seats_available = seats_available - $tickets,
+      updated_at = $now
+  WHERE id = $eventId::uuid
+    AND deleted_at IS NULL
+    AND starts_at > $now
+    AND seats_available >= $tickets
+  RETURNING id, ticket_price_paise
+)
+INSERT INTO bookings (
+  id, user_id, event_id, tickets, unit_price_paise, total_price_paise, status, idempotency_key, booked_at
+)
+SELECT
+  $bookingId::uuid, $userId::uuid, u.id, $tickets, u.ticket_price_paise,
+  (u.ticket_price_paise::bigint * $tickets::bigint)::integer,
+  'CONFIRMED'::"BookingStatus", $idempotencyKey::varchar(128), $now
+FROM updated u
+RETURNING ...
 ```
 
-1. **Row-level mutual exclusion:** PostgreSQL acquires an exclusive row-level write lock on the target `events` row while evaluating and updating it. Concurrent transactions serialize cleanly on that row lock; each waiting transaction re-evaluates the `WHERE` predicate against the **latest committed** `seats_available` value once the previous transaction commits or rolls back.
-2. **All-or-nothing booking record:** If a row is returned, the transaction immediately computes `totalPricePaise = unitPricePaise * tickets` and inserts the `CONFIRMED` `Booking` row in the same transaction. If the insert fails, the seat deduction rolls back automatically.
-3. **Zero-row distinction:** Only when `UPDATE ... RETURNING` returns zero rows does the repository inspect `events` to return `404` (`NotFoundError`) vs `409` (`ConflictError` for already started or insufficient seats).
+1. **Row-level mutual exclusion:** PostgreSQL acquires an exclusive row-level write lock on the target `events` row while evaluating and updating it. Concurrent transactions serialize cleanly on that row lock; each waiting transaction re-evaluates the `WHERE` predicate against the **latest committed** `seats_available` value once the previous statement finishes.
+2. **All-or-nothing single SQL statement:** If `updated` returns a row, PostgreSQL inserts the `CONFIRMED` `Booking` row (computing `total_price_paise` from authoritative DB `ticket_price_paise`) inside the same statement's implicit ACID transaction. If `INSERT` fails (integer overflow `22003`, trigger/FK/unique idempotency error), PostgreSQL automatically rolls back `UPDATE events`.
+3. **High-burst scalability (`TC52`):** Eliminating extra `BEGIN` / `INSERT` / `COMMIT` network hops while holding the `events` row lock keeps each request to **1 database roundtrip** on happy paths, preventing Prisma pool exhaustion (`P2024`/`P2028`) during 200-request parallel bursts against remote Neon PostgreSQL.
+4. **Zero-row distinction:** Only when the CTE returns zero rows does the repository inspect `events` to return `404` (`NotFoundError`) vs `409` (`ConflictError` for already started or insufficient seats).
 
 ## Alternatives Considered
 

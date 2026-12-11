@@ -1,8 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { Prisma, type Booking as PrismaBookingModel } from '@prisma/client';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors/app-error';
 import { getPrismaClient } from '../lib/prisma';
 import { withDeadlockRetry } from '../lib/tx-retry';
-import { MAX_PG_INT } from '../validators/zod-utils';
 import type {
   BookingRecord,
   BookingRepository,
@@ -12,7 +12,7 @@ import type {
   CancelBookingInput,
 } from './booking.repository';
 
-interface CancelledBookingRow {
+interface BookingQueryRow {
   id: string;
   user_id: string;
   event_id: string;
@@ -22,6 +22,31 @@ interface CancelledBookingRow {
   status: string;
   booked_at: Date;
   cancelled_at: Date | null;
+}
+
+function getPgSqlState(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') {
+    return undefined;
+  }
+  const err = error as { code?: unknown; meta?: { code?: unknown } };
+  if (typeof err.meta?.code === 'string') {
+    return err.meta.code;
+  }
+  return typeof err.code === 'string' ? err.code : undefined;
+}
+
+function toBookingRecordFromRaw(row: BookingQueryRow): BookingRecord {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    eventId: row.event_id,
+    tickets: row.tickets,
+    unitPricePaise: row.unit_price_paise,
+    totalPricePaise: row.total_price_paise,
+    status: row.status as BookingStatus,
+    bookedAt: row.booked_at,
+    cancelledAt: row.cancelled_at,
+  };
 }
 
 function toBookingRecord(row: PrismaBookingModel): BookingRecord {
@@ -67,62 +92,79 @@ export class PrismaBookingRepository implements BookingRepository {
     }
 
     try {
-      return await withDeadlockRetry(() =>
-        prisma.$transaction(
-          async (tx) => {
-            const updatedRows = await tx.$queryRaw<Array<{ ticket_price_paise: number }>>`
-              UPDATE events
-              SET seats_available = seats_available - ${input.tickets},
-                  updated_at = ${input.now}
-              WHERE id = ${input.eventId}::uuid
-                AND deleted_at IS NULL
-                AND starts_at > ${input.now}
-                AND seats_available >= ${input.tickets}
-              RETURNING ticket_price_paise
-            `;
-
-            const updatedRow = updatedRows[0];
-            if (!updatedRow) {
-              const event = await tx.event.findUnique({ where: { id: input.eventId } });
-              if (!event || event.deletedAt !== null) {
-                throw new NotFoundError('Event not found');
-              }
-              if (event.startsAt.getTime() <= input.now.getTime()) {
-                throw new ConflictError('Cannot book tickets for an event that has already started');
-              }
-              throw new ConflictError('Not enough seats available for this event');
-            }
-
-            const unitPricePaise = updatedRow.ticket_price_paise;
-            const totalPricePaise = unitPricePaise * input.tickets;
-
-            if (!Number.isSafeInteger(totalPricePaise) || totalPricePaise > MAX_PG_INT) {
-              throw new ValidationError('Total booking price exceeds maximum supported amount');
-            }
-
-            const created = await tx.booking.create({
-              data: {
-                userId: input.userId,
-                eventId: input.eventId,
-                tickets: input.tickets,
-                unitPricePaise,
-                totalPricePaise,
-                bookedAt: input.now,
-                status: 'CONFIRMED',
-                ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
-              },
-            });
-
-            return toBookingRecord(created);
-          },
-          { maxWait: 15000, timeout: 15000 },
-        ),
+      // Single-statement PostgreSQL data-modifying CTE executes UPDATE events + INSERT bookings
+      // inside one atomic SQL transaction without holding row locks across extra network roundtrips.
+      const insertedRows = await withDeadlockRetry(() =>
+        prisma.$queryRaw<BookingQueryRow[]>`
+          WITH updated AS (
+            UPDATE events
+            SET seats_available = seats_available - ${input.tickets},
+                updated_at = ${input.now}
+            WHERE id = ${input.eventId}::uuid
+              AND deleted_at IS NULL
+              AND starts_at > ${input.now}
+              AND seats_available >= ${input.tickets}
+            RETURNING id, ticket_price_paise
+          )
+          INSERT INTO bookings (
+            id,
+            user_id,
+            event_id,
+            tickets,
+            unit_price_paise,
+            total_price_paise,
+            status,
+            idempotency_key,
+            booked_at
+          )
+          SELECT
+            ${randomUUID()}::uuid,
+            ${input.userId}::uuid,
+            u.id,
+            ${input.tickets},
+            u.ticket_price_paise,
+            (u.ticket_price_paise::bigint * ${input.tickets}::bigint)::integer,
+            'CONFIRMED'::"BookingStatus",
+            ${input.idempotencyKey ?? null}::varchar(128),
+            ${input.now}
+          FROM updated u
+          RETURNING
+            id::text AS id,
+            user_id::text AS user_id,
+            event_id::text AS event_id,
+            tickets,
+            unit_price_paise,
+            total_price_paise,
+            status::text AS status,
+            booked_at,
+            cancelled_at
+        `,
       );
+
+      const createdRow = insertedRows[0];
+      if (!createdRow) {
+        const event = await prisma.event.findUnique({ where: { id: input.eventId } });
+        if (!event || event.deletedAt !== null) {
+          throw new NotFoundError('Event not found');
+        }
+        if (event.startsAt.getTime() <= input.now.getTime()) {
+          throw new ConflictError('Cannot book tickets for an event that has already started');
+        }
+        throw new ConflictError('Not enough seats available for this event');
+      }
+
+      return toBookingRecordFromRaw(createdRow);
     } catch (error) {
+      const sqlState = getPgSqlState(error);
+
+      if (sqlState === '22003') {
+        throw new ValidationError('Total booking price exceeds maximum supported amount');
+      }
+
       if (
         input.idempotencyKey &&
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
+        ((error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') ||
+          sqlState === '23505')
       ) {
         const existing = await prisma.booking.findUnique({
           where: {
@@ -146,7 +188,7 @@ export class PrismaBookingRepository implements BookingRepository {
     return withDeadlockRetry(() =>
       prisma.$transaction(
         async (tx) => {
-          const updatedRows = await tx.$queryRaw<CancelledBookingRow[]>`
+          const updatedRows = await tx.$queryRaw<BookingQueryRow[]>`
             UPDATE bookings AS b
             SET status = 'CANCELLED'::"BookingStatus",
                 cancelled_at = ${input.now}
