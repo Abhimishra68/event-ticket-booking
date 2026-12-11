@@ -15,50 +15,52 @@ export class PrismaBookingRepository implements BookingRepository {
   async bookTicketsAtomically(input: BookTicketsInput): Promise<BookingRecord> {
     const prisma = getPrismaClient();
 
-    return prisma.$transaction(async (tx) => {
-      const updated = await tx.event.updateMany({
-        where: {
-          id: input.eventId,
-          deletedAt: null,
-          startsAt: { gt: input.now },
-          seatsAvailable: { gte: input.tickets },
-        },
-        data: {
-          seatsAvailable: { decrement: input.tickets },
-        },
-      });
+    return prisma.$transaction(
+      async (tx) => {
+        const updatedRows = await tx.$queryRaw<Array<{ ticket_price_paise: number }>>`
+          UPDATE events
+          SET seats_available = seats_available - ${input.tickets},
+              updated_at = ${input.now}
+          WHERE id = ${input.eventId}::uuid
+            AND deleted_at IS NULL
+            AND starts_at > ${input.now}
+            AND seats_available >= ${input.tickets}
+          RETURNING ticket_price_paise
+        `;
 
-      if (updated.count === 0) {
-        const event = await tx.event.findUnique({ where: { id: input.eventId } });
-        if (!event || event.deletedAt !== null) {
-          throw new NotFoundError('Event not found');
+        const updatedRow = updatedRows[0];
+        if (!updatedRow) {
+          const event = await tx.event.findUnique({ where: { id: input.eventId } });
+          if (!event || event.deletedAt !== null) {
+            throw new NotFoundError('Event not found');
+          }
+          if (event.startsAt.getTime() <= input.now.getTime()) {
+            throw new ConflictError('Cannot book tickets for an event that has already started');
+          }
+          throw new ConflictError('Not enough seats available for this event');
         }
-        if (event.startsAt.getTime() <= input.now.getTime()) {
-          throw new ConflictError('Cannot book tickets for an event that has already started');
+
+        const unitPricePaise = updatedRow.ticket_price_paise;
+        const totalPricePaise = unitPricePaise * input.tickets;
+
+        if (!Number.isSafeInteger(totalPricePaise) || totalPricePaise > MAX_PG_INT) {
+          throw new ValidationError('Total booking price exceeds maximum supported amount');
         }
-        throw new ConflictError('Not enough seats available for this event');
-      }
 
-      const event = await tx.event.findUniqueOrThrow({ where: { id: input.eventId } });
-      const unitPricePaise = event.ticketPricePaise;
-      const totalPricePaise = unitPricePaise * input.tickets;
-
-      if (!Number.isSafeInteger(totalPricePaise) || totalPricePaise > MAX_PG_INT) {
-        throw new ValidationError('Total booking price exceeds maximum supported amount');
-      }
-
-      return tx.booking.create({
-        data: {
-          userId: input.userId,
-          eventId: input.eventId,
-          tickets: input.tickets,
-          unitPricePaise,
-          totalPricePaise,
-          bookedAt: input.now,
-          status: 'CONFIRMED',
-        },
-      });
-    });
+        return tx.booking.create({
+          data: {
+            userId: input.userId,
+            eventId: input.eventId,
+            tickets: input.tickets,
+            unitPricePaise,
+            totalPricePaise,
+            bookedAt: input.now,
+            status: 'CONFIRMED',
+          },
+        });
+      },
+      { maxWait: 15000, timeout: 15000 },
+    );
   }
 
   async findById(id: string): Promise<BookingRecord | null> {
