@@ -322,8 +322,7 @@ describe('Bookings Real PostgreSQL Integration API', () => {
       expect(Array.isArray(meRes.body)).toBe(true);
       expect(meRes.body).toHaveLength(2);
       const returnedIds = (meRes.body as Array<{ id: string }>).map((b) => b.id);
-      expect(returnedIds).toContain(aliceBook1.body.id);
-      expect(returnedIds).toContain(aliceBook2.body.id);
+      expect(returnedIds).toEqual([aliceBook2.body.id, aliceBook1.body.id]);
       expect(returnedIds).not.toContain(bobBook.body.id);
 
       for (const item of meRes.body as Array<Record<string, unknown>>) {
