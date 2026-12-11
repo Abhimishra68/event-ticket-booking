@@ -164,15 +164,47 @@ jobs:
       - name: Run Prisma migrations safely on Neon production (direct connection)
         working-directory: backend
         run: |
-          export DATABASE_URL="${NEON_DIRECT_DATABASE_URL//[[:space:]]/}"
-          npx prisma migrate deploy
+          raw_db="${NEON_DIRECT_DATABASE_URL//[[:space:]]/}"
+          if [[ "$raw_db" == *"connect_timeout="* ]]; then
+            export DATABASE_URL="$raw_db"
+          elif [[ "$raw_db" == *"?"* ]]; then
+            export DATABASE_URL="${raw_db}&connect_timeout=60"
+          else
+            export DATABASE_URL="${raw_db}?connect_timeout=60"
+          fi
+          for attempt in 1 2 3; do
+            if npx prisma migrate deploy; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::prisma migrate deploy failed after 3 attempts"
+              exit 1
+            fi
+            echo "Neon compute cold-starting; retrying prisma migrate deploy (attempt $((attempt + 1))/3) in 5s..."
+            sleep 5
+          done
 
       - name: Run idempotent demo seed (only when explicitly requested via workflow_dispatch)
         if: github.event_name == 'workflow_dispatch' && inputs.seed_demo == true
         working-directory: backend
         run: |
-          export DATABASE_URL="${NEON_DIRECT_DATABASE_URL//[[:space:]]/}"
-          npm run prisma:seed
+          raw_db="${NEON_DIRECT_DATABASE_URL//[[:space:]]/}"
+          if [[ "$raw_db" == *"connect_timeout="* ]]; then
+            export DATABASE_URL="$raw_db"
+          elif [[ "$raw_db" == *"?"* ]]; then
+            export DATABASE_URL="${raw_db}&connect_timeout=60"
+          else
+            export DATABASE_URL="${raw_db}?connect_timeout=60"
+          fi
+          for attempt in 1 2 3; do
+            if npm run prisma:seed; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 5
+          done
 
       - name: Trigger Render backend deploy hook
         run: |
