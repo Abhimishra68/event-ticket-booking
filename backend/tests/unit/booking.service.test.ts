@@ -305,10 +305,7 @@ describe('BookingService', () => {
 
     it('rejects an unknown booking UUID with NotFoundError (404)', async () => {
       const { bookingService } = createBookingTestContext();
-      const promise = bookingService.cancelBooking(
-        USER_ID,
-        '99999999-9999-4999-8999-999999999999',
-      );
+      const promise = bookingService.cancelBooking(USER_ID, '99999999-9999-4999-8999-999999999999');
       await expect(promise).rejects.toThrow(NotFoundError);
       await expect(promise).rejects.toMatchObject({ statusCode: 404 });
     });

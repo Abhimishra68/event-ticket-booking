@@ -13,6 +13,16 @@ const bookTicketsSchema = z.object({
     .max(MAX_PG_INT, `tickets must not exceed ${MAX_PG_INT}`),
 });
 
+const bookingIdParamSchema = z.string().uuid('Invalid booking ID format');
+
+export function validateBookingIdParam(id: unknown): string {
+  const result = bookingIdParamSchema.safeParse(id);
+  if (!result.success) {
+    throw new ValidationError('Invalid booking ID', mapZodDetails(result.error));
+  }
+  return result.data;
+}
+
 export function validateBookTicketsInput(input: unknown): { tickets: number } {
   const result = bookTicketsSchema.safeParse(input);
   if (!result.success) {

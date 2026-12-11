@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError, NotFoundError, ValidationError } from '../../src/errors/app-error';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../src/errors/app-error';
 import type {
   BookingRecord,
   BookingRepository,
   BookingWithEventRecord,
   BookTicketsInput,
+  CancelBookingInput,
 } from '../../src/repositories/booking.repository';
 import { MAX_PG_INT } from '../../src/validators/zod-utils';
 import type { InMemoryEventRepository } from './in-memory-event.repository';
@@ -53,6 +59,36 @@ export class InMemoryBookingRepository implements BookingRepository {
 
     this.bookings.set(record.id, record);
     return { ...record };
+  }
+
+  async cancelBookingAtomically(input: CancelBookingInput): Promise<BookingRecord> {
+    const booking = this.bookings.get(input.bookingId);
+    if (!booking) {
+      throw new NotFoundError('Booking not found');
+    }
+
+    if (booking.userId !== input.userId) {
+      throw new ForbiddenError('You can only cancel your own bookings');
+    }
+
+    if (booking.status !== 'CONFIRMED') {
+      throw new ConflictError('Booking is already cancelled');
+    }
+
+    const event = this.eventRepository.getMutableEventForTest(booking.eventId);
+    if (!event || event.deletedAt !== null) {
+      throw new ConflictError('Cannot cancel booking for a deleted event');
+    }
+
+    if (event.startsAt.getTime() <= input.now.getTime()) {
+      throw new ConflictError('Cannot cancel booking after the event has started');
+    }
+
+    booking.status = 'CANCELLED';
+    booking.cancelledAt = input.now;
+    event.seatsAvailable += booking.tickets;
+
+    return { ...booking };
   }
 
   async findById(id: string): Promise<BookingRecord | null> {

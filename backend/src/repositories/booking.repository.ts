@@ -28,8 +28,15 @@ export interface BookTicketsInput {
   now: Date;
 }
 
+export interface CancelBookingInput {
+  bookingId: string;
+  userId: string;
+  now: Date;
+}
+
 export interface BookingRepository {
   bookTicketsAtomically(input: BookTicketsInput): Promise<BookingRecord>;
+  cancelBookingAtomically(input: CancelBookingInput): Promise<BookingRecord>;
   findById(id: string): Promise<BookingRecord | null>;
   findByUserId(userId: string): Promise<BookingWithEventRecord[]>;
 }

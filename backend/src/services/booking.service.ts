@@ -3,7 +3,7 @@ import type {
   BookingRepository,
   BookingWithEventRecord,
 } from '../repositories/booking.repository';
-import { validateBookTicketsInput } from '../validators/booking.validator';
+import { validateBookTicketsInput, validateBookingIdParam } from '../validators/booking.validator';
 import { validateEventIdParam } from '../validators/event.validator';
 
 export class BookingService {
@@ -24,6 +24,16 @@ export class BookingService {
       userId,
       eventId: validEventId,
       tickets,
+      now: this.now(),
+    });
+  }
+
+  async cancelBooking(userId: string, bookingId: string): Promise<BookingRecord> {
+    const validBookingId = validateBookingIdParam(bookingId);
+
+    return this.bookingRepository.cancelBookingAtomically({
+      bookingId: validBookingId,
+      userId,
       now: this.now(),
     });
   }
