@@ -4,6 +4,8 @@ Full-stack **Event Ticket Booking System** built using strict **Red → Green �
 
 - **Architecture Decision Records:** [`docs/decisions/`](./docs/decisions/README.md) (`ADR-001` through `ADR-007`)
 - **Requirements Traceability Matrix:** [`docs/traceability.md`](./docs/traceability.md)
+- **Adversarial Test Matrix (`TC01`–`TC100`):** [`docs/adversarial-test-matrix.md`](./docs/adversarial-test-matrix.md)
+- **Full Test & Coverage Report:** [`docs/test-report.md`](./docs/test-report.md)
 - **Interactive API Docs (when running locally):** `http://localhost:4000/api/docs` (OpenAPI 3.0 JSON at `/api/docs.json`)
 
 ---
@@ -35,7 +37,8 @@ Single Global Error Handler ({ error: { code, message, details? } })
 
 ### Key Technical Guarantees
 
-- **Zero Overselling Under Parallel Load ([ADR-007](./docs/decisions/ADR-007-atomic-conditional-update-for-booking-concurrency.md)):** `POST /api/events/:id/book` executes an atomic conditional SQL update (`UPDATE events SET seats_available = seats_available - $n WHERE id = $id AND deleted_at IS NULL AND starts_at > $now AND seats_available >= $n RETURNING ticket_price_paise`) inside a PostgreSQL transaction before inserting the booking row. Concurrent 20-request bursts cannot push `seatsAvailable` negative or confirm more tickets than capacity.
+- **Zero Overselling Under Parallel Load ([ADR-007](./docs/decisions/ADR-007-atomic-conditional-update-for-booking-concurrency.md)):** `POST /api/events/:id/book` executes a single-statement atomic PostgreSQL data-modifying CTE (`WITH updated AS (UPDATE events SET seats_available = seats_available - $n WHERE id = $id AND deleted_at IS NULL AND starts_at > $now AND seats_available >= $n RETURNING id, ticket_price_paise) INSERT INTO bookings ...`) wrapped in bounded deadlock retry (`withDeadlockRetry`) and optional `Idempotency-Key` deduplication. Concurrent 200-request bursts (`TC52`) cannot push `seatsAvailable` negative, exceed capacity, or exhaust connection pools.
+- **Database Integrity Guardrails:** PostgreSQL enforces `CHECK` constraints (`seats_available >= 0`, `ticket_price_paise >= 0`, `tickets >= 1`, non-negative prices), unique indexes on `events.code`, `users.email`, and `(user_id, idempotency_key)`, and strict `RESTRICT` foreign keys (`TC77`, `TC97`).
 - **Idempotent Atomic Cancellation:** `POST /api/bookings/:id/cancel` atomically transitions `WHERE id = $id AND status = 'CONFIRMED'` before returning tickets to `seatsAvailable`, guaranteeing parallel cancel requests restore seats only once (`409 Conflict` for subsequent attempts).
 - **Safe Money & UTC Time:** Prices are stored in integer minor units (`ticketPricePaise`, `unitPricePaise`, `totalPricePaise`), never floating-point. Event timestamps are stored in UTC (`timestamptz(3)`), and "upcoming" vs "started" comparisons run strictly against the server's UTC clock.
 - **Immutable Booking History ([ADR-002](./docs/decisions/ADR-002-soft-delete-events-and-cancel-bookings.md), [ADR-004](./docs/decisions/ADR-004-past-events-booking-and-admin-edits.md)):** Bookings capture a unit/total price snapshot so later admin price updates never alter past purchases. Deleting an event performs a soft delete (`deletedAt`) and atomically transitions its `CONFIRMED` bookings to `CANCELLED` so users still see historical records in **My Bookings**.
@@ -173,7 +176,19 @@ For clarity during code review, a production deployment would additionally add:
 
 ---
 
-## 7. Running Automated Tests & Quality Checks
+## 7. Screenshots & Responsive UX
+
+| Upcoming Events Dashboard (Desktop) | Mobile Responsive View (`375×812`) |
+|---|---|
+| ![Upcoming Events Dashboard Desktop](./docs/screenshots/dashboard-desktop.png) | ![Upcoming Events Dashboard Mobile](./docs/screenshots/dashboard-mobile.png) |
+
+| My Bookings & Cancellation Flow | Admin Event Management Console |
+|---|---|
+| ![My Bookings Desktop](./docs/screenshots/bookings-desktop.png) | ![Admin Dashboard Desktop](./docs/screenshots/admin-desktop.png) |
+
+---
+
+## 8. Running Automated Tests & Quality Checks
 
 From the repository root:
 
@@ -181,20 +196,23 @@ From the repository root:
 npm run lint        # ESLint across backend + frontend
 npm run typecheck   # TypeScript checks across backend + frontend
 npm test            # Full backend Jest suite (PostgreSQL required) + frontend Vitest suite
+npm run test:e2e    # Playwright real-Chrome end-to-end tests
 npm run build       # Production TypeScript & Vite bundle builds
 ```
 
 ### Verified Test Summary (Current Session)
 
+For detailed file-by-file breakdowns, code coverage tables, and the full 100-scenario mapping, see [`docs/test-report.md`](./docs/test-report.md) and [`docs/adversarial-test-matrix.md`](./docs/adversarial-test-matrix.md).
+
 | Layer | Suite | Scope | Verified Result |
 |---|---|---|---|
-| **Backend** | `npm --prefix backend test` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/413/500, Swagger `/api/docs`, PostgreSQL integration, & 20-request parallel concurrency tests | **13 suites, 152 tests passed** |
-| **Frontend** | `npm --prefix frontend test` | Vitest + React Testing Library covering Auth/RBAC, Upcoming Events & URL-persisted Search filters, BookModal quantity limits/confirmation & disabled sold-out/past states, My Bookings cancel confirmation dialog, Admin CRUD, Toast notifications, & keyboard/error states | **7 test files, 28 tests passed** |
-| **E2E & Screenshots** | [`e2e/README.md`](./e2e/README.md) | Playwright end-to-end browser journeys and responsive desktop/mobile screenshots | Scheduled for final QA phase |
+| **Backend** | `npm --prefix backend run test:coverage` | Unit tests (fakes), Supertest API, Security/CORS/Rate-Limit/404/405/413/500, Swagger `/api/docs`, Neon PostgreSQL integration, ACID trigger rollbacks, `CHECK`/`FK` integrity, & 200-request parallel concurrency bursts | **16 suites, 196 tests passed** (**92.89% statements**, **98.82% services**) |
+| **Frontend** | `npm --prefix frontend test` | Vitest + React Testing Library covering Auth/RBAC/Logout (`TC96`), Upcoming Events & URL Search, BookModal quantity limits/`Idempotency-Key`/stale `409` refresh (`TC94`), XSS JSX escaping (`TC82`), network failures (`TC87`), My Bookings cancel dialog, Admin CRUD, Toast notifications, & keyboard/error states | **7 test files, 33 tests passed** |
+| **E2E (Real Chrome)** | `npm run test:e2e` ([`e2e/README.md`](./e2e/README.md)) | Playwright full booking lifecycle (`TC100`), Admin CRUD & ADR-002 soft-delete history, live DOM XSS check (`TC82`), & desktop/tablet/mobile responsive checks (`TC90`) | **2 / 2 E2E flows passed** |
 
 ---
 
-## 8. My AI Usage
+## 9. My AI Usage
 
 - **Tools Used:** Antigravity IDE with Google/Anthropic coding assistants (Gemini / Claude).
 - **How AI Was Used:**
@@ -202,5 +220,6 @@ npm run build       # Production TypeScript & Vite bundle builds
   - Executed strict Red → Green → Refactor TDD loops across Auth, Event CRUD & Search, Booking & Cancellation rules, and PostgreSQL concurrency tests (`concurrency.db.api.test.ts`).
   - Scaffolded and tested the React + TypeScript + Tailwind SPA components against typed API contracts and Vitest/RTL suites.
   - Added OpenAPI 3.0 Swagger documentation (`/api/docs`), expanded `prisma/seed.ts`, and audited security hardening + reviewer setup flows.
+  - Organized and executed the 100-case adversarial test catalog (`docs/adversarial-test-matrix.md`), adding PostgreSQL `CHECK` constraints, booking `Idempotency-Key` support, `405` handlers, deadlock retry logic, real PostgreSQL trigger rollback proofs, 200-request concurrency stress tests, and Playwright E2E suites.
   - During initial setup/planning, automated workflow orchestration was explored before adopting a phase-by-phase human-directed TDD pair-programming workflow with verification after every test loop.
 - **Reflection:** *\<Candidate personal reflection to be added in final submission review.\>*
