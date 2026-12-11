@@ -56,5 +56,6 @@ export interface EventRepository {
   searchUpcoming(now: Date, filter: EventSearchFilter): Promise<EventRecord[]>;
   create(input: CreateEventRecordInput): Promise<EventRecord>;
   update(id: string, input: UpdateEventRecordInput): Promise<EventRecord | null>;
+  addSeats(id: string, seats: number): Promise<EventRecord | null>;
   softDeleteWithBookings(id: string, deletedAt: Date): Promise<SoftDeleteEventResult | null>;
 }

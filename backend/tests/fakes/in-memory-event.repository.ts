@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError } from '../../src/errors/app-error';
+import { ConflictError, ValidationError } from '../../src/errors/app-error';
 import type {
   CreateEventRecordInput,
   EventRecord,
@@ -8,6 +8,7 @@ import type {
   SoftDeleteEventResult,
   UpdateEventRecordInput,
 } from '../../src/repositories/event.repository';
+import { MAX_PG_INT } from '../../src/validators/zod-utils';
 
 interface FakeBooking {
   id: string;
@@ -167,6 +168,21 @@ export class InMemoryEventRepository implements EventRepository {
 
     this.events.set(id, updated);
     return { ...updated };
+  }
+
+  async addSeats(id: string, seats: number): Promise<EventRecord | null> {
+    const existing = this.events.get(id);
+    if (!existing || existing.deletedAt !== null) {
+      return null;
+    }
+
+    if (existing.seatsAvailable + seats > MAX_PG_INT) {
+      throw new ValidationError('Total seats available exceeds maximum supported integer');
+    }
+
+    existing.seatsAvailable += seats;
+    existing.updatedAt = new Date();
+    return { ...existing };
   }
 
   async softDeleteWithBookings(id: string, deletedAt: Date): Promise<SoftDeleteEventResult | null> {

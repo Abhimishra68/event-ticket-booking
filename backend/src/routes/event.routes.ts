@@ -15,6 +15,7 @@ export function createEventRouter(
   router.get('/search', authenticate, eventController.search);
   router.post('/', authenticate, requireAdmin, eventController.create);
   router.put('/:id', authenticate, requireAdmin, eventController.update);
+  router.post('/:id/add-seats', authenticate, requireAdmin, eventController.addSeats);
   router.delete('/:id', authenticate, requireAdmin, eventController.remove);
 
   if (bookingController) {

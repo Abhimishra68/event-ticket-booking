@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
-import { ConflictError } from '../errors/app-error';
+import { ConflictError, ValidationError } from '../errors/app-error';
 import { getPrismaClient } from '../lib/prisma';
+import { MAX_PG_INT } from '../validators/zod-utils';
 import type {
   CreateEventRecordInput,
   EventRecord,
@@ -123,6 +124,36 @@ export class PrismaEventRepository implements EventRepository {
       }
       throw error;
     }
+  }
+
+  async addSeats(id: string, seats: number): Promise<EventRecord | null> {
+    const prisma = getPrismaClient();
+    return prisma.$transaction(
+      async (tx) => {
+        const maxSeatsBeforeAdd = MAX_PG_INT - seats;
+        const updated = await tx.event.updateMany({
+          where: {
+            id,
+            deletedAt: null,
+            seatsAvailable: { lte: maxSeatsBeforeAdd },
+          },
+          data: {
+            seatsAvailable: { increment: seats },
+          },
+        });
+
+        if (updated.count === 0) {
+          const existing = await tx.event.findUnique({ where: { id } });
+          if (!existing || existing.deletedAt !== null) {
+            return null;
+          }
+          throw new ValidationError('Total seats available exceeds maximum supported integer');
+        }
+
+        return tx.event.findUniqueOrThrow({ where: { id } });
+      },
+      { maxWait: 15000, timeout: 15000 },
+    );
   }
 
   async softDeleteWithBookings(id: string, deletedAt: Date): Promise<SoftDeleteEventResult | null> {

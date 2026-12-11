@@ -6,6 +6,7 @@ import type {
 } from '../repositories/event.repository';
 import type { UserRole } from '../repositories/user.repository';
 import {
+  validateAddSeatsInput,
   validateCreateEventInput,
   validateEventIdParam,
   validateEventSearchQuery,
@@ -83,6 +84,18 @@ export class EventService {
     }
 
     const updated = await this.eventRepository.update(eventId, validated);
+    if (!updated) {
+      throw new NotFoundError('Event not found');
+    }
+
+    return updated;
+  }
+
+  async addSeats(id: string, body: unknown): Promise<EventRecord> {
+    const eventId = validateEventIdParam(id);
+    const { seats } = validateAddSeatsInput(body);
+
+    const updated = await this.eventRepository.addSeats(eventId, seats);
     if (!updated) {
       throw new NotFoundError('Event not found');
     }

@@ -79,6 +79,25 @@ export const updateEventSchema = eventBaseSchema.strict(
   'Unknown or disallowed fields in update payload',
 );
 
+const addSeatsSchema = z.object({
+  seats: z
+    .number({
+      required_error: 'seats is required',
+      invalid_type_error: 'seats must be a whole number >= 1',
+    })
+    .int('seats must be a whole number >= 1')
+    .min(1, 'seats must be at least 1')
+    .max(MAX_PG_INT, `seats must not exceed ${MAX_PG_INT}`),
+});
+
+export function validateAddSeatsInput(input: unknown): { seats: number } {
+  const result = addSeatsSchema.safeParse(input);
+  if (!result.success) {
+    throw new ValidationError('Invalid add-seats request', mapZodDetails(result.error));
+  }
+  return result.data;
+}
+
 const uuidParamSchema = z.string().uuid('Invalid event ID format');
 
 export function validateEventIdParam(id: unknown): string {
