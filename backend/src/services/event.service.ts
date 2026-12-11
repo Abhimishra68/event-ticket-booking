@@ -4,6 +4,7 @@ import type {
   EventRepository,
   SoftDeleteEventResult,
 } from '../repositories/event.repository';
+import type { UserRole } from '../repositories/user.repository';
 import {
   validateCreateEventInput,
   validateEventIdParam,
@@ -30,7 +31,24 @@ export interface UpdateEventInput {
 }
 
 export class EventService {
-  constructor(protected readonly eventRepository: EventRepository) {}
+  constructor(
+    protected readonly eventRepository: EventRepository,
+    protected readonly now: () => Date = () => new Date(),
+  ) {}
+
+  async listEvents(
+    _query: Record<string, unknown>,
+    _requesterRole: UserRole,
+  ): Promise<EventRecord[]> {
+    void _query;
+    void _requesterRole;
+    throw new Error('Not implemented');
+  }
+
+  async searchEvents(_query: Record<string, unknown>): Promise<EventRecord[]> {
+    void _query;
+    throw new Error('Not implemented');
+  }
 
   async createEvent(input: CreateEventInput): Promise<EventRecord> {
     const validated = validateCreateEventInput(input);

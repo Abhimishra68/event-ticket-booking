@@ -5,6 +5,7 @@ import type {
   CreateEventRecordInput,
   EventRecord,
   EventRepository,
+  EventSearchFilter,
   SoftDeleteEventResult,
   UpdateEventRecordInput,
 } from './event.repository';
@@ -21,6 +22,18 @@ export class PrismaEventRepository implements EventRepository {
   async findByCode(code: string): Promise<EventRecord | null> {
     const prisma = getPrismaClient();
     return prisma.event.findUnique({ where: { code } });
+  }
+
+  async findUpcoming(_now: Date, _options?: { includePast?: boolean }): Promise<EventRecord[]> {
+    void _now;
+    void _options;
+    throw new Error('Not implemented');
+  }
+
+  async searchUpcoming(_now: Date, _filter: EventSearchFilter): Promise<EventRecord[]> {
+    void _now;
+    void _filter;
+    throw new Error('Not implemented');
   }
 
   async create(input: CreateEventRecordInput): Promise<EventRecord> {

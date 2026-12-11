@@ -33,6 +33,16 @@ export interface UpdateEventRecordInput {
   ticketPricePaise: number;
 }
 
+export interface EventSearchFilter {
+  name?: string;
+  venue?: string;
+  category?: AllowedEventCategory;
+  from?: Date;
+  to?: Date;
+  minPricePaise?: number;
+  maxPricePaise?: number;
+}
+
 export interface SoftDeleteEventResult {
   eventId: string;
   deletedAt: Date;
@@ -42,6 +52,8 @@ export interface SoftDeleteEventResult {
 export interface EventRepository {
   findById(id: string): Promise<EventRecord | null>;
   findByCode(code: string): Promise<EventRecord | null>;
+  findUpcoming(now: Date, options?: { includePast?: boolean }): Promise<EventRecord[]>;
+  searchUpcoming(now: Date, filter: EventSearchFilter): Promise<EventRecord[]>;
   create(input: CreateEventRecordInput): Promise<EventRecord>;
   update(id: string, input: UpdateEventRecordInput): Promise<EventRecord | null>;
   softDeleteWithBookings(id: string, deletedAt: Date): Promise<SoftDeleteEventResult | null>;

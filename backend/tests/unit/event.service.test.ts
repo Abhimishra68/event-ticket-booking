@@ -1,10 +1,15 @@
-import { ConflictError, NotFoundError, ValidationError } from '../../src/errors/app-error';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../src/errors/app-error';
 import { EventService } from '../../src/services/event.service';
 import { InMemoryEventRepository } from '../fakes/in-memory-event.repository';
 
-function createEventService() {
+function createEventService(fixedNow?: Date) {
   const eventRepository = new InMemoryEventRepository();
-  const eventService = new EventService(eventRepository);
+  const eventService = new EventService(eventRepository, fixedNow ? () => fixedNow : undefined);
   return { eventService, eventRepository };
 }
 
@@ -366,6 +371,95 @@ describe('EventService', () => {
       const secondDelete = eventService.deleteEvent(created.id);
       await expect(secondDelete).rejects.toThrow(NotFoundError);
       await expect(secondDelete).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
+  describe('listEvents', () => {
+    const FIXED_NOW = new Date('2026-06-01T12:00:00.000Z');
+
+    it('returns only upcoming (startsAt > server UTC now), non-deleted events sorted by startsAt ASC', async () => {
+      const { eventService, eventRepository } = createEventService(FIXED_NOW);
+
+      await eventService.createEvent({
+        code: 'PAST-1',
+        name: 'Yesterday Show',
+        venue: 'Hall A',
+        category: 'CONCERT',
+        startsAt: '2026-05-31T23:59:59.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 50,
+      });
+      await eventService.createEvent({
+        code: 'EXACT-NOW',
+        name: 'Starting Exactly Now',
+        venue: 'Hall B',
+        category: 'CONFERENCE',
+        startsAt: FIXED_NOW.toISOString(),
+        ticketPricePaise: 60000,
+        seatsAvailable: 50,
+      });
+      const laterEvent = await eventService.createEvent({
+        code: 'UP-LATER',
+        name: 'Later Event',
+        venue: 'Hall C',
+        category: 'SPORTS',
+        startsAt: '2026-06-10T18:00:00.000Z',
+        ticketPricePaise: 70000,
+        seatsAvailable: 100,
+      });
+      const soonerEvent = await eventService.createEvent({
+        code: 'UP-SOONER',
+        name: 'Sooner Event',
+        venue: 'Hall D',
+        category: 'THEATRE',
+        startsAt: '2026-06-01T12:00:00.001Z',
+        ticketPricePaise: 40000,
+        seatsAvailable: 80,
+      });
+      const deletedUpcoming = await eventService.createEvent({
+        code: 'UP-DELETED',
+        name: 'Cancelled Show',
+        venue: 'Hall E',
+        category: 'CONCERT',
+        startsAt: '2026-06-05T18:00:00.000Z',
+        ticketPricePaise: 30000,
+        seatsAvailable: 20,
+      });
+      await eventRepository.softDeleteWithBookings(deletedUpcoming.id, FIXED_NOW);
+
+      const events = await eventService.listEvents({}, 'USER');
+
+      expect(events.map((e) => e.id)).toEqual([soonerEvent.id, laterEvent.id]);
+    });
+
+    it('rejects includePast=true for USER (403) and allows it for ADMIN (ADR-004)', async () => {
+      const { eventService } = createEventService(FIXED_NOW);
+
+      const past = await eventService.createEvent({
+        code: 'PAST-ADMIN',
+        name: 'Past Event',
+        venue: 'Hall A',
+        category: 'CONFERENCE',
+        startsAt: '2026-05-01T10:00:00.000Z',
+        ticketPricePaise: 25000,
+        seatsAvailable: 10,
+      });
+      const future = await eventService.createEvent({
+        code: 'FUT-ADMIN',
+        name: 'Future Event',
+        venue: 'Hall B',
+        category: 'CONCERT',
+        startsAt: '2026-06-02T10:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 20,
+      });
+
+      await expect(eventService.listEvents({ includePast: 'true' }, 'USER')).rejects.toThrow(
+        ForbiddenError,
+      );
+
+      const adminEvents = await eventService.listEvents({ includePast: 'true' }, 'ADMIN');
+      expect(adminEvents.map((e) => e.id)).toEqual([past.id, future.id]);
     });
   });
 });

@@ -4,6 +4,7 @@ import type {
   CreateEventRecordInput,
   EventRecord,
   EventRepository,
+  EventSearchFilter,
   SoftDeleteEventResult,
   UpdateEventRecordInput,
 } from '../../src/repositories/event.repository';
@@ -13,6 +14,11 @@ interface FakeBooking {
   eventId: string;
   status: 'CONFIRMED' | 'CANCELLED';
   cancelledAt: Date | null;
+}
+
+function sortByStartAsc(a: EventRecord, b: EventRecord): number {
+  const diff = a.startsAt.getTime() - b.startsAt.getTime();
+  return diff !== 0 ? diff : a.id.localeCompare(b.id);
 }
 
 /**
@@ -49,6 +55,62 @@ export class InMemoryEventRepository implements EventRepository {
       }
     }
     return null;
+  }
+
+  async findUpcoming(now: Date, options: { includePast?: boolean } = {}): Promise<EventRecord[]> {
+    const includePast = options.includePast === true;
+    const results: EventRecord[] = [];
+
+    for (const event of this.events.values()) {
+      if (event.deletedAt !== null) {
+        continue;
+      }
+      if (!includePast && event.startsAt.getTime() <= now.getTime()) {
+        continue;
+      }
+      results.push({ ...event });
+    }
+
+    return results.sort(sortByStartAsc);
+  }
+
+  async searchUpcoming(now: Date, filter: EventSearchFilter): Promise<EventRecord[]> {
+    const nameTerm = filter.name?.toLowerCase();
+    const venueTerm = filter.venue?.toLowerCase();
+
+    const results: EventRecord[] = [];
+    for (const event of this.events.values()) {
+      if (event.deletedAt !== null) {
+        continue;
+      }
+      if (event.startsAt.getTime() <= now.getTime()) {
+        continue;
+      }
+      if (nameTerm && !event.name.toLowerCase().includes(nameTerm)) {
+        continue;
+      }
+      if (venueTerm && !event.venue.toLowerCase().includes(venueTerm)) {
+        continue;
+      }
+      if (filter.category && event.category !== filter.category) {
+        continue;
+      }
+      if (filter.from && event.startsAt.getTime() < filter.from.getTime()) {
+        continue;
+      }
+      if (filter.to && event.startsAt.getTime() > filter.to.getTime()) {
+        continue;
+      }
+      if (filter.minPricePaise !== undefined && event.ticketPricePaise < filter.minPricePaise) {
+        continue;
+      }
+      if (filter.maxPricePaise !== undefined && event.ticketPricePaise > filter.maxPricePaise) {
+        continue;
+      }
+      results.push({ ...event });
+    }
+
+    return results.sort(sortByStartAsc);
   }
 
   async create(input: CreateEventRecordInput): Promise<EventRecord> {
