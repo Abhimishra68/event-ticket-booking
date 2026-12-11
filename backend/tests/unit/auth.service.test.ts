@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { ConflictError } from '../../src/errors/app-error';
 import { AuthService } from '../../src/services/auth.service';
 import { InMemoryUserRepository } from '../fakes/in-memory-user.repository';
 
@@ -56,6 +57,39 @@ describe('AuthService', () => {
       expect(result.role).toBe('USER');
       const stored = await userRepository.findByEmail('bob@example.com');
       expect(stored?.role).toBe('USER');
+    });
+
+    it('normalizes email by trimming whitespace and lowercasing', async () => {
+      const { authService, userRepository } = createAuthService();
+
+      const result = await authService.register({
+        name: '  Alice Johnson  ',
+        email: '  Alice.Johnson@Example.COM  ',
+        password: 'Password123',
+      });
+
+      expect(result.name).toBe('Alice Johnson');
+      expect(result.email).toBe('alice.johnson@example.com');
+      await expect(userRepository.findByEmail('alice.johnson@example.com')).resolves.not.toBeNull();
+    });
+
+    it('throws ConflictError (409) when registering a duplicate email with different casing', async () => {
+      const { authService } = createAuthService();
+
+      await authService.register({
+        name: 'Alice',
+        email: 'alice@example.com',
+        password: 'Password123',
+      });
+
+      const duplicatePromise = authService.register({
+        name: 'Alice Clone',
+        email: '  ALICE@Example.COM ',
+        password: 'Password456',
+      });
+
+      await expect(duplicatePromise).rejects.toThrow(ConflictError);
+      await expect(duplicatePromise).rejects.toMatchObject({ statusCode: 409 });
     });
   });
 });
