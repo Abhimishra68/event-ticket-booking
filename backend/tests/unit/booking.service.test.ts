@@ -47,5 +47,35 @@ describe('BookingService', () => {
         expect(after?.seatsAvailable).toBe(10);
       },
     );
+
+    it('creates a CONFIRMED booking with unitPrice, totalPrice, bookedAt and deducts seats by n', async () => {
+      const { bookingService, eventService, eventRepository } = createBookingTestContext();
+      const event = await eventService.createEvent({
+        code: 'BKG-EVT-OK',
+        name: 'Summer Jazz',
+        venue: 'Jazz Hall',
+        category: 'CONCERT',
+        startsAt: '2026-06-10T18:00:00.000Z',
+        ticketPricePaise: 50000,
+        seatsAvailable: 10,
+      });
+
+      const booking = await bookingService.bookTickets(USER_ID, event.id, { tickets: 3 });
+
+      expect(booking).toEqual({
+        id: expect.any(String),
+        userId: USER_ID,
+        eventId: event.id,
+        tickets: 3,
+        unitPricePaise: 50000,
+        totalPricePaise: 150000,
+        status: 'CONFIRMED',
+        bookedAt: FIXED_NOW,
+        cancelledAt: null,
+      });
+
+      const updatedEvent = await eventRepository.findById(event.id);
+      expect(updatedEvent?.seatsAvailable).toBe(7);
+    });
   });
 });
