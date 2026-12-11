@@ -11,6 +11,7 @@
     "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
     "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
     "test": "npm --prefix backend test && npm --prefix frontend test",
+    "test:e2e": "playwright test",
     "build": "npm --prefix backend run build && npm --prefix frontend run build"
   },
   "dependencies": {
@@ -18,6 +19,7 @@
     "@neon/env": "^2.1.23"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "concurrently": "^10.1.0"
   }
 }
