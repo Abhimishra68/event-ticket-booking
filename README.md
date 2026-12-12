@@ -216,10 +216,10 @@ For detailed file-by-file breakdowns, code coverage tables, and the full 100-sce
 
 ## 9. My AI Usage
 
-- **Tools Used:** Antigravity IDE (Claude Opus, alongside Gemini planning/browser verification).
+- **Tools Used:** Antigravity IDE (Claude Opus, alongside Gemini for planning, Neon/cloud checks, and browser QA verification).
 - **How AI Was Used:**
-  - Used **Antigravity (Claude Opus)** as a pair programmer under strict human supervision: I made the architectural, product, QA, and deployment decisions, and the AI wrote most of the code and automated tests following the Red → Green → Refactor rules in [`AGENTS.md`](./AGENTS.md).
-  - Locked key edge cases upfront in [`ADR-001`](./docs/decisions/ADR-001-protected-event-listing.md)–[`ADR-007`](./docs/decisions/ADR-007-atomic-conditional-update-for-booking-concurrency.md) and tracked test mapping in [`docs/traceability.md`](./docs/traceability.md).
+  - Used **Antigravity (Claude Opus)** as a pair programmer under strict human supervision: I made the architectural, product, QA, and deployment decisions, while the AI assisted with implementing code and tests following the Red → Green → Refactor rules in [`AGENTS.md`](./AGENTS.md).
+  - Locked key edge cases upfront in [`ADR-001`](./docs/decisions/ADR-001-protected-event-listing.md)–[`ADR-007`](./docs/decisions/ADR-007-atomic-conditional-update-for-booking-concurrency.md) and tracked requirement-to-test mapping in [`docs/traceability.md`](./docs/traceability.md).
   - Executed test-first implementation loops across Auth, Event CRUD/Search, transactional booking/cancellation concurrency (`concurrency.db.api.test.ts`), the React + Tailwind SPA, OpenAPI `/api/docs`, adversarial QA (`docs/adversarial-test-matrix.md`), and live Render/Vercel/Neon deployment.
-  - Note on planning history: initial setup explored automated workflow orchestration before adopting phase-by-phase human-directed TDD pair programming (`prompts/` contains the raw unedited AI session logs).
-- **Reflection:**
+  - Note on planning history: initial setup explored automated workflow orchestration before adopting phase-by-phase human-directed TDD pair programming. All unedited, raw AI session logs are archived in [`prompts/`](./prompts/README.md) with only credentials, tokens, personal emails, and local machine paths redacted.
+- **Reflection:** AI significantly accelerated boilerplate setup, test scaffolding, and edge-case brainstorming, allowing me to focus on Clean Architecture, atomic PostgreSQL concurrency guarantees, and adversarial QA. However, keeping strict human control over the TDD loop and independent verification was critical: locking contracts in ADRs prevented spec drift, and running real PostgreSQL integration tests plus live browser smoke checks caught subtle production bugs (such as parallel overselling risks, Neon scale-to-zero migration cold-start timeouts, and stale deleted-user JWT `23503 -> 401` handling) that generated code alone could miss. Reviewing every commit and test output ensured I understand and own every design trade-off in the codebase.
